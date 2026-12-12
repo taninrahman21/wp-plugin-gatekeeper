@@ -14,8 +14,9 @@ Arguments: `$ARGUMENTS`
 ## Paths
 - SKILL_DIR = this skill's base directory (the folder that holds this SKILL.md).
 - KIT = `SKILL_DIR/kit`. Wherever `audit-prompt.md` writes `kit/…`, use the absolute path `KIT/…`.
+- LOCAL = `$WP_GATEKEEPER_HOME` if set, otherwise `~/.wp-plugin-gatekeeper`. This user's own precedents, vendor findings, library versions and scanner notes live here, outside the plugin, so plugin updates never delete them. If the folder or any of `precedents-local.md`, `vendor-findings-local.md`, `library-versions-local.md`, `scan-notes.md` is missing, create it with a one-line heading before the audit starts.
 - SCRATCH = the session scratchpad if the environment provides one; otherwise a new folder from `mktemp -d`. Never write inside the plugin folder.
 
 ## Steps
-1. Read `SKILL_DIR/audit-prompt.md` in full and follow it exactly, with PLUGIN and EXISTING AUDIT DOC filled in from the arguments and `<scratchpad>` = SCRATCH.
+1. Read `SKILL_DIR/audit-prompt.md` in full and follow it exactly, with PLUGIN and EXISTING AUDIT DOC filled in from the arguments, `<scratchpad>` = SCRATCH and `LOCAL/…` = the LOCAL folder. Never write to KIT.
 2. Before the first run of `pcp-run.sh`, check its tools: `command -v php wp curl rsync unzip python3`. If any is missing, tell the user which ones (see the README's Requirements) and go on with `scan.py` and `url-check.py`; list the Plugin Check and runtime test under "Confirm" as not run.

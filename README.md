@@ -49,9 +49,21 @@ bash skills/audit/kit/refresh-guidelines.sh    # re-download guidelines, Common 
 bash skills/audit/kit/selftest/run.sh          # after changing scan.py: must report N/N found
 ```
 
-`kit/precedents.md` records past decisions: items WordPress.org confirmed or that turned out not to be issues. The audit applies these automatically. Pull requests that add precedents from real reviews are welcome.
+`kit/precedents.md` records past decisions: items WordPress.org confirmed or that turned out not to be issues. The audit applies these automatically.
 
-Plugin updates replace the installed files. To keep your own precedents, fork this repository and install from your fork.
+### Your own decisions survive updates
+
+When you dispute an item during an audit ("this is not an issue"), the decision is saved on your computer in `~/.wp-plugin-gatekeeper/`. Set `WP_GATEKEEPER_HOME` to use a different folder. Plugin updates replace only the plugin's own files, never this folder.
+
+```
+~/.wp-plugin-gatekeeper/
+├── precedents-local.md        your decisions (LA1, LC1, …), read on every audit
+├── vendor-findings-local.md   frameworks you have audited
+├── library-versions-local.md  newer library versions you have seen
+└── scan-notes.md              scanner false positives to fix upstream
+```
+
+Each computer keeps its own folder. To share a decision with everyone, ask the audit to "add it to the repository". It removes identifying names and adds the entry to a clone of this repository, which you then push or open as a pull request. Pull requests with precedents from real reviews are welcome.
 
 ## Author
 

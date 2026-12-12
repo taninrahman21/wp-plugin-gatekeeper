@@ -13,10 +13,10 @@ You are auditing a WordPress plugin for WordPress.org compliance and writing the
 |---|---|---|
 | `kit/blocking-rules.md` | The rulebook. Part A: the rules WordPress.org enforces, each with its official source (IDs A1–A80). Part B: checklist lines that do not block | Every reported item names one Part A rule ID. Never report a Part B line on its own. |
 | `kit/common-issues.md` | The Plugin Review Team's Common issues page, full text, with fetch date | Quote security, prefix, enqueue, library and packaging rules from here. |
-| `kit/precedents.md` | Decisions already made with the plugin owner (A = not an issue, C = confirmed issue) | Never report an A-item again. Apply C-items without re-arguing them. |
+| `kit/precedents.md` | Decisions already made with the plugin owner (A = not an issue, C = confirmed issue) | Never report an A-item again. Apply C-items without re-arguing them. Also read `LOCAL/precedents-local.md` (this user's own decisions); where the two disagree, the local entry wins. |
 | `kit/guidelines.md` | The 18 official WordPress.org guidelines, full text, with fetch date | Quote guidelines from here. Do not fetch the guidelines page. If the fetch date is over 60 days old, run `bash kit/refresh-guidelines.sh` first (it refreshes this file and common-issues.md). |
-| `kit/vendor-findings.md` | Verdicts already checked for bundled frameworks (Codestar, Freemius), by version | If the plugin bundles the same version, copy the verdict and only confirm the "Applies when" line. Do not re-audit the vendor folder. A new version: audit only the listed items, then add the result here. |
-| `kit/library-versions.md` | Latest stable versions of common bundled libraries, and non-GPL libraries to watch | Use it for "outdated library" items. Re-check online only if it is over 30 days old. |
+| `kit/vendor-findings.md` | Verdicts already checked for bundled frameworks (Codestar, Freemius), by version | If the plugin bundles the same version, copy the verdict and only confirm the "Applies when" line. Do not re-audit the vendor folder. Also check `LOCAL/vendor-findings-local.md`. A new version: audit only the listed items, then add the result here. |
+| `kit/library-versions.md` | Latest stable versions of common bundled libraries, and non-GPL libraries to watch | Use it for "outdated library" items, together with `LOCAL/library-versions-local.md` (the newer date wins). Re-check online only if both are over 30 days old. |
 | `kit/scan.py` | Read-only scanner that lists candidate issues as `file:line` (or `colN`) | Run it first: `python3 -I kit/scan.py <plugin> --out <scratchpad>/scan.md`. Its output is candidates, not findings. |
 | `kit/pcp-run.sh` | Runs the real **Plugin Check** (what WordPress.org runs on every submission and update), a strict PHPCS pass with `phpcs:ignore` comments ignored, and a runtime test (WP_DEBUG, every admin page, every server-side remote request logged) on a copy of the plugin in a local WordPress + SQLite sandbox | `bash kit/pcp-run.sh <plugin> <scratchpad>/pcp [extra,prefixes]` → `pcp.txt`, `phpcs-strict.txt`, `runtime.txt`. Every Plugin Check ERROR is at least Must fix (A90). |
 | `kit/url-check.py` | Requests the header URIs, Donate link and every readme service terms/privacy link like a browser and like curl | `python3 -I kit/url-check.py <plugin> --out <scratchpad>/urls.md`. FAIL on the author's domain is Must fix (A42, precedent C7). |
@@ -48,7 +48,7 @@ For every candidate that survives the test:
 Do this once. Do not re-verify an item that already passed A and B, and do not ask an agent to verify what you have already verified.
 
 ## Method
-1. Read `blocking-rules.md`, `precedents.md` and `report-template.md`. Skim `guidelines.md` headings only; read a guideline in full when an item needs it.
+1. Read `blocking-rules.md`, `precedents.md`, `LOCAL/precedents-local.md` and `report-template.md`. Skim `guidelines.md` headings only; read a guideline in full when an item needs it.
 2. Run `scan.py`. Read its report section by section and match each line to a Part A rule or drop it. Most lines will be dropped.
 2a. Run `bash kit/pcp-run.sh <plugin> <scratchpad>/pcp` and `python3 -I kit/url-check.py <plugin> --out <scratchpad>/urls.md` (added 2026-12-12). Every ERROR in `pcp.txt` is at least Must fix (A90); every `phpcs-strict.txt` security line and every "Server-side remote request" in `runtime.txt` goes through the Part A test; every FAIL in `urls.md` is Must fix (A42). The scan.py sections tagged `[A21 · A28 · C4]`, `[A32 · A34 · C5]`, `[A71 …]` and `[A60 · C6]` are the patterns WordPress.org rejected before: never drop one without the reason the rule itself allows.
 3. **Re-audit?** If an earlier audit doc or an SVN tag exists, diff the package against the last released tag (`svn export https://plugins.svn.wordpress.org/<slug>/tags/<ver> <scratchpad>/old` then `diff -rq`) and audit only changed files plus the earlier doc's open items. Unchanged files keep their earlier verdicts.
@@ -96,8 +96,9 @@ Keep each item short. The detail belongs in the quote and the link, not in long 
    - List anything that needs checking outside the package (GitHub tags, SVN).
    - Invite inline edits or comments.
    Do not paste the whole doc into the chat.
-2. **Keep the kit current:**
-   - When the owner disputes an item and you agree it is not an issue, add an A-entry to `precedents.md` (what, why, the evidence). When a disputed item is upheld, add a C-entry.
-   - New vendor version audited → add it to `vendor-findings.md`.
-   - Newer library versions seen → update `library-versions.md` with the date.
-   - A scanner false positive that came up twice → tighten the pattern in `scan.py`.
+2. **Keep the kit current, in LOCAL, never in `kit/`.** The installed `kit/` is replaced on every plugin update, so anything written there is lost. Write new knowledge to the LOCAL folder instead:
+   - When the owner disputes an item and you agree it is not an issue, add an A-entry to `LOCAL/precedents-local.md` (what, why, the evidence). When a disputed item is upheld, add a C-entry. Number local entries `LA1, LA2…` and `LC1, LC2…` so they never clash with the bundled IDs.
+   - New vendor version audited → add it to `LOCAL/vendor-findings-local.md`.
+   - Newer library versions seen → add them to `LOCAL/library-versions-local.md` with the date.
+   - A scanner false positive that came up twice → note the pattern and an example in `LOCAL/scan-notes.md` and remember to drop it in later audits; the pattern itself can only be fixed in the repository's `scan.py`.
+   - **Sharing upstream:** only when the user asks to add a local entry to the public repository. Then rewrite it without names that identify a person, company, plugin, domain or API (use "the vendor", `vendor.example`, `plugin-a`…) and with neutral function names, show the user the rewritten text, and add it to the repository's `kit/` file (a clone of the repository, not the installed copy).
