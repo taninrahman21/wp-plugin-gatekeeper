@@ -1,0 +1,22 @@
+{
+  "name": "wp-plugin-gatekeeper",
+  "owner": {
+    "name": "Tanin Rahman",
+    "email": "builtbytanin@gmail.com"
+  },
+  "metadata": {
+    "description": "WordPress.org plugin compliance audit tools."
+  },
+  "plugins": [
+    {
+      "name": "wp-plugin-gatekeeper",
+      "source": "./",
+      "description": "WordPress.org plugin compliance audit: blocking issues only, each with the official rule quoted.",
+      "author": {
+        "name": "Tanin Rahman",
+        "email": "builtbytanin@gmail.com",
+        "url": "https://builtbytanin.netlify.app"
+      }
+    }
+  ]
+}

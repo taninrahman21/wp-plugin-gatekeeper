@@ -1,0 +1,66 @@
+# WP Plugin Gatekeeper
+
+An agent plugin that audits a WordPress plugin before you submit or update it on WordPress.org.
+
+It reports **only the issues WordPress.org would reject or close a plugin for**. Each item names the rule it breaks, quotes the official WordPress.org source, gives the file and line, and suggests a fix. Good-practice suggestions and plain bugs are left out.
+
+## What it checks
+
+| Tool | What it does |
+|---|---|
+| `scan.py` | Pattern scanner for known rejection reasons: trialware, tracking, remote code, prefixes, enqueueing, packaging, readme, and more |
+| `pcp-run.sh` | Runs the official **Plugin Check** (what WordPress.org runs on every submission and update), a strict PHPCS pass that ignores `phpcs:ignore` comments, and a runtime test that opens every admin page with `WP_DEBUG` on and logs every server-side remote request. It runs on a copy of your plugin in a local WordPress + SQLite sandbox. |
+| `url-check.py` | Opens the Plugin URI, Author URI, Donate link and every readme terms/privacy link, as a browser and as curl |
+| Rulebook | `blocking-rules.md` maps every enforced rule (A1–A99) to its official source. The full text of the guidelines, the Common issues page, the reviewer handbook and the Plugins Team posts is bundled, so audits don't need to fetch them. |
+
+The audit is read-only: it never changes your plugin's files.
+
+## Install
+
+Run these commands in your coding agent:
+
+```
+/plugin marketplace add taninrahman21/wp-plugin-gatekeeper
+/plugin install wp-plugin-gatekeeper@wp-plugin-gatekeeper
+```
+
+## Use
+
+```
+/wp-plugin-gatekeeper:audit path/to/my-plugin
+/wp-plugin-gatekeeper:audit my-plugin.zip
+/wp-plugin-gatekeeper:audit path/to/my-plugin my-plugin-wporg-audit.md     # re-audit, updates the earlier report
+```
+
+You can also just ask: "audit my-plugin for WordPress.org".
+
+The report sorts findings into **Critical**, **Must fix** and **Confirm** (things only checkable outside the package, like SVN tags), followed by **Passed checks**. If a docs connector is available, the report is written as a doc there. Otherwise it is saved as `<plugin-slug>-wporg-audit.md` in your current folder.
+
+## Requirements
+
+- `python3` for the scanner and URL check. These always run.
+- For Plugin Check and the runtime test: `php`, [`wp` (WP-CLI)](https://wp-cli.org/), `curl`, `rsync` and `unzip`. On macOS: `brew install php wp-cli`. The first run sets up a sandbox in `~/.cache/wporg-audit-kit/wp`, which needs network access once. Set `AUDIT_SANDBOX` to use a different location and `AUDIT_PORT` (default 8899) to use a different port.
+- Without these tools the audit still runs, and lists the Plugin Check as not run.
+
+## Keeping the rules current
+
+```
+bash skills/audit/kit/refresh-guidelines.sh    # re-download guidelines, Common issues, handbook, team posts, Plugin Check codes
+bash skills/audit/kit/selftest/run.sh          # after changing scan.py: must report N/N found
+```
+
+`kit/precedents.md` records past decisions: items WordPress.org confirmed or that turned out not to be issues. The audit applies these automatically. Pull requests that add precedents from real reviews are welcome.
+
+Plugin updates replace the installed files. To keep your own precedents, fork this repository and install from your fork.
+
+## Author
+
+Tanin Rahman · [builtbytanin.netlify.app](https://builtbytanin.netlify.app) · builtbytanin@gmail.com
+
+## License
+
+GPL-2.0-or-later. See [LICENSE](LICENSE).
+
+## Disclaimer
+
+This is an independent tool. It is not affiliated with or endorsed by WordPress.org or the WordPress Plugins Team. Passing this audit does not guarantee approval.

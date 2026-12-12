@@ -1,0 +1,28 @@
+# One line per section heading scan.py must produce for selftest/bad-fixture (substring match).
+[A21 · A28 · C4] JS remote call
+ON LOAD · api.vendor.example
+[A21 · A28 · C4] PHP remote call
+[A32 · A34 · C5] Installs / activates
+[A71 · A60–A62 · C6] phpcs:ignore
+[A60 · C6] Request superglobal used without sanitizing
+[A29 · A24] iframe
+[A36] URL shortener
+[A37 · A21] Tracker / analytics: Google Analytics
+[A23 · A22 · A97] Code loaded or executed at runtime
+[A81] Writes into the plugin folder
+[A84] uninstall.php without the WP_UNINSTALL_PLUGIN check
+[A31] admin_notices
+[A98 · A33] Review manipulation
+[A79] Hardcoded secret
+[A93 · A46] Trademark / restricted term
+[A49 · A41] Readme header checks
+Stable tag is 'trunk'
+default_readme_text
+contributor 'Some Body'
+[A96 · A80] Plugin Check File_Type_Check signals
+file .DS_Store
+[Part B · upcoming] jQuery API removed in jQuery 4
+[A65] PHP file without a real ABSPATH/WPINC check in code
+PHP: printed <script>/<style>
+PHP: wp-load / wp-config include
+PHP: remote read without HTTP API

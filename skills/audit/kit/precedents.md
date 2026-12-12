@@ -1,0 +1,119 @@
+# Audit precedents
+
+Decisions already made about what is and is not an issue. Read this before judging any candidate. If a candidate matches an "Accepted" entry, drop it. Every report must name a Part A rule in blocking-rules.md. If it matches a "Confirmed issue" entry, report it without re-arguing the rule; still verify the code.
+
+Add an entry every time the team settles a disputed item: date, plugin, the decision, why, and how to recognise it.
+
+## Accepted: not an issue
+
+### A1. Pro templates listed in the free library as an upsell
+- **Decided:** 2026-12-09, plugin-a 2.7.2.
+- **Pattern:** the free template picker lists Pro designs with a "Pro" label, a demo link and an "Upgrade" link. The Pro entries hold only metadata (title, description, thumbnail, demo URL). No Pro design, settings or code ships.
+- **Why:** guideline 5 bans "functionality that is restricted or locked"; it allows upselling. Nothing is locked because nothing is there.
+- **Still an issue if:** Pro entries ship their design or settings data in the free plugin, or the Import button is present but disabled.
+
+### A2. Analytics history kept only after an opt-in toggle
+- **Decided:** 2026-12-10, plugin-a 2.7.3 build.
+- **Pattern:** free records aggregate counts, keeps only today by default and deletes earlier days nightly; a setting (default off) keeps earlier days for a Pro add-on. Sites that already had history start with it on so an update deletes nothing.
+- **Why:** guideline 5's text is about locked functionality, not data. Data that is opt-in, aggregate (no IP or user ID) and stored only in the site's own database is not tracking (guideline 7). No official source treats it as trialware.
+- **Still an issue if:** history is kept with no opt-in and free can never show it, or the data is personal or sent off-site.
+
+### A3. Legacy names kept for backward compatibility
+- **Decided:** 2026-12-10, plugin-a.
+- **Pattern:** an option, meta key, shortcode or page slug that predates the current prefix, kept with a code comment explaining that renaming would reset settings or break existing content.
+- **Why:** no guideline or review-team rule requires an established plugin to rename stored names; the prefix rule targets new generic names. An old consistent prefix of 4+ characters (e.g. `abcd_`) is still a prefix.
+- **Still an issue if:** the name is new in this release, or it is a generic function, class or constant name (those can be renamed without data loss).
+- **Optional advice:** register a prefixed alias for a generic shortcode such as `[pdf]`.
+
+### A4. "Close to a limit" is not an issue
+- **Decided:** 2026-12-10.
+- **Pattern:** readme description near the 2,500-word cut, short description near 150 characters, and similar.
+- **Why:** only going over the limit causes harm. Mention it in the lead only if the release is adding text.
+
+### A5. Third-party CDN loads for fonts
+- **Decided:** 2026-12-10, from guideline 8's text.
+- **Pattern:** a font or icon-font stylesheet (Font Awesome CSS) from a CDN.
+- **Why:** guideline 8 bans "Calling third party CDNs for reasons other than font inclusions", and the Common issues page lists "Calling font families from Google or their approved CDN (if GPL compatible)" as permitted. Not blocking: do not report (blocking-rules.md Part B). Font Awesome *JavaScript* from a CDN is still A22.
+
+### A6. Pro upsell wording in a Pro feature list
+- **Decided:** 2026-12-10, plugin-a.
+- **Pattern:** a "Pro features" list naming a Pro convenience (a site-wide default) for something free can already do another way.
+- **Why:** it is an upsell, which guideline 5 allows. Not blocking: do not report. It is A12 only when the wording says a feature the free plugin already has must be paid for.
+
+### A7. Plugin's own post type limited to its own blocks
+- **Decided:** 2026-12-10, plugin-b 2.2.0.
+- **Pattern:** `allowed_block_types_all` returns only the plugin's blocks for its own non-public post type, and `templateLock: 'all'` once the card is inserted.
+- **Why:** no guideline or Common issues rule covers it; both are official editor APIs. The Block Directory rule applies only to Block Directory plugins.
+- **Still an issue if:** the filter changes posts, pages or other plugins' post types.
+
+### A8. Plugin bugs that break no WordPress.org rule
+- **Decided:** 2026-12-10, plugin-b ("Start Now" link built from the home URL, 404 when WordPress is in a subfolder).
+- **Why:** the review team does not reject plugins for functional bugs. The audit reports only blocking rules.
+- **Still an issue if:** the bug is a security hole (A60–A63) or makes the plugin unusable at submission (G16).
+
+### A9. `get_block_wrapper_attributes()` echoed without an escaping function
+- **Decided:** 2026-12-12, from WordPress core (the function builds its output with `esc_attr()`); seen in plugin-c `build/render.php:7`.
+- **Why:** core escapes the attribute string; WPCS flags it only because it cannot see inside the function. The reviewers' emails for plugin-c did not raise it.
+- **Still an issue if:** the plugin passes unescaped extra attributes into it, or echoes anything else next to it.
+
+### A10. Bundler boilerplate in build files
+- **Decided:** 2026-12-12. webpack/babel's `new Function("return this")` (globalThis polyfill) and its chunk loader that creates `<script>` tags for the plugin's own build files.
+- **Why:** they load no remote or user-controlled code. scan.py now skips them.
+- **Still an issue if:** the chunk loader's public path points to a remote host (then A22).
+
+## Confirmed issues: report without re-arguing
+
+### C1. Complete Pro code in the free plugin behind a hardcoded flag
+- **Confirmed:** 2026-12-10, plugin-a (`xyz_analytics_available() { return false; }` gating working report and CSV code).
+- **Rule:** guideline 5: paid functionality is allowed only "provided all the code inside a plugin is fully available"; "We recommend the use of add-on plugins, hosted outside of WordPress.org, in order to exclude the premium code."
+- **Test:** if changing the flag to true would make the feature work without Pro, it is locked functionality. Severity Critical.
+- **Fix to recommend:** move the code to Pro (`@fs_premium_only` folders or `__premium_only` methods with Freemius), leave a filter or action in free.
+
+### C2. JavaScript from a third-party CDN
+- **Confirmed:** 2026-12-10, Codestar `code_editor` field (CodeMirror from jsDelivr).
+- **Rule:** guideline 8: "all non-service related JavaScript and CSS must be included locally." Documenting it in the readme does not make it allowed.
+- **Fix:** bundle it, or use core's `wp_enqueue_code_editor()`.
+
+### C3. Release with an unbumped version
+- **Confirmed:** 2026-12-10, plugin-a (code says 2.7.3, header says 2.7.2, SVN tags/2.7.2 holds different code).
+- **Rule:** guideline 15: "Users are only alerted to updates when the plugin version is increased."
+- **Test:** scan.py section "Version newer than header".
+
+### C4. Admin page that calls your own server when opened, even if documented
+- **Confirmed:** 2026-12-12, plugin-c 2.2.0 (WordPress.org review). Pricing, Feature Comparison and Deal pages `fetch('https://api.vendor.example/wp-json/vendor/v1/products/…')` on open (build/admin-dashboard.js:2 col31506, col88298, col96952).
+- **Rule:** A21 · guidelines 7 & 9. Reviewer: "The readme says the pricing and deal pages contact the vendor API when opened, without describing an explicit opt-in. The connection exposes the requester's IP address." Documenting it (A20) is not enough: pricing/upsell data is not a service the user set up.
+- **Test:** any remote call to the vendor's own server (or a third party) that runs on page load, not on an explicit click, and is not the feature the user configured. Severity Critical.
+- **Fix:** ship prices/features as static data in the build, or load them only after a button ("Load current prices from vendor.example") the admin clicks, documented in the readme.
+
+### C5. One-click "Install & Activate" of other plugins
+- **Confirmed:** 2026-12-12, plugin-c 2.2.0 (WordPress.org review). "Our Plugins" card posts `/wp/v2/plugins` with `status:"active"` and `/wp/v2/plugins/<file>` with `status:"active"` (build/admin-dashboard.js:2 col111674).
+- **Rule:** A32 · Common issues "Changing Active Plugins". A user's click on the plugin's own button does NOT count as the user activating it; only core's Plugins screens do.
+- **Earlier wrong call:** the 2026-12-12 audit passed this as "user-initiated". Do not repeat.
+- **Fix:** link each card to core's installer (`plugin-install.php?tab=plugin-information&plugin=<slug>` or `?s=<slug>&tab=search&type=term`) and drop the REST install/activate calls (in the vendor's shared admin library used by all its plugins).
+
+### C6. Request value passed through without sanitizing, even with a nonce and a phpcs:ignore comment
+- **Confirmed:** 2026-12-12, plugin-c 2.2.0 (WordPress.org review). plugin.php:94 `return wp_unslash( $_GET['content'] );` in a `default_content` filter.
+- **Rule:** A60 · Common issues "Sanitized, Validated, and Escaped". A nonce, "core sanitizes on save" or a `phpcs:ignore` comment does not excuse unsanitized input. The comment-explained exception in the audit prompt is only for back-compat names.
+- **Fix:** do not take markup from the URL: accept an allow-listed key (`sanitize_key()`), map it to fixed block markup on the server; or at least `wp_kses_post( wp_unslash( … ) )`.
+
+### C7. Header and readme URLs that fail for the reviewers' checker
+- **Confirmed:** 2026-12-12, plugin-c 2.2.0. Author URI, Plugin URI and the readme Terms/Privacy links on the vendor's domain return HTTP 520 to a browser user agent (Cloudflare) while plain curl gets 200.
+- **Rule:** reviewers reject "URL(s) declared in your plugin … invalid or does not work". Applies to Plugin URI, Author URI and every terms/privacy link in External services (A20 needs working links).
+- **Test:** `python3 -I kit/url-check.py <plugin>` (curl with a browser User-Agent and with curl's own). A FAIL on the author's own domain → Must fix. It is outside the package, so check it every audit; never leave it as Confirm when you can test it.
+- **Fix:** ask the host/Cloudflare why automated requests that send a browser User-Agent get 520 (a bot-management or origin rule), and allow them, then re-test with `url-check.py`.
+- **Correction (2026-12-12, later the same day):** the first note said this "affects real visitors too". That was not verified: freemius.com returns the same 520 to the same request, so it is most likely bot protection that real browsers pass. What is certain is that WordPress.org's checker got 520. `url-check.py` now marks the author's own domain FAIL and third-party domains WARN (check in a real browser).
+
+### C8. Plugin URI on WordPress.org
+- **Confirmed:** 2026-12-12, plugin-c 2.2.1 (re-audit). To get away from the vendor domain's 520 errors (C7), the header was changed to `Plugin URI: https://wordpress.org/plugins/plugin-c/`.
+- **Rule:** A49 · Plugin Handbook, Header Requirements (https://developer.wordpress.org/plugins/plugin-basics/header-requirements/, fetched 2026-12-12): Plugin URI "must be unique to your plugin. You cannot use a WordPress.org URL here." Author URI may be a WordPress.org profile ("profile on another website, such as WordPress.org").
+- **Note:** Plugin Check 2.2.0 does NOT catch it (its discouraged domains are only example.com/.net/.org, yourdomain.com, yourwebsite.com), so a clean pcp.txt is not enough. scan.py now reports it in an `[A49]` section.
+- **Fix:** delete the optional Plugin URI line, or point it to the plugin's page on the author's own (working) site.
+
+### C7 addendum (2026-12-12, plugin-c 2.2.1)
+- With the header URIs moved to wordpress.org, url-check.py stopped treating the vendor domain as the author's domain and showed its 520 links as WARN. url-check.py now never counts wordpress.org as "own" and also counts a domain named after the `Author:` header (e.g. Acme → acme.com) as own, so these are FAIL again.
+
+### C9. Public source that does not build the shipped files
+- **Confirmed:** 2026-12-12, plugin-c 2.2.1 (fourth pass). The plugin stopped shipping `src/` and linked GitHub tag `v2.2.1` instead (allowed by G4). Building that tag with the linked tag of the vendor's shared build library (`npm ci && npm run build`) gave `build/view.js`, `index.js` and `admin-dashboard.js` that differ from the shipped ones: the shipped files call a font-loading function and carry the changelog line "Fixed: alerts that use a Google font load that font again", which are not in the public source.
+- **Rule:** A4 · G4: "provide public, maintained access to their source code and any build tools". The linked source must be the source of the code that ships; a tag behind the release does not meet it. Same test as A97 (Review Checklist: minified files only "if the original files are also provided").
+- **Test:** when `src/` is not shipped, clone the linked tags into a scratch folder, build, and `cmp` each `build/` file with the shipped one. Differences that come only from build paths or hashes are fine; new code or strings are a Must fix.
+- **Fix:** commit and push the source that built the release, and point the release tag (and the readme's tag/commit) at that commit; or rebuild the zip from the tag as published.

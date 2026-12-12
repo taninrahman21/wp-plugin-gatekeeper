@@ -1,0 +1,704 @@
+#!/usr/bin/env python3
+"""
+WordPress.org compliance pre-scan: lists CANDIDATES with file:line (or file:line colN for
+minified files) so the audit only has to judge them, not search for them.
+
+Usage:  python3 -I audit-kit/scan.py <plugin-folder> [--out report.md]
+
+Every hit is a candidate, not a finding. Each one still goes through the real-issue test in
+blocking-rules.md (report only Part A breaks) and precedents.md before it is reported.
+Read-only: never writes inside the plugin folder.
+"""
+import json
+import os
+import re
+import sys
+from collections import defaultdict
+
+TEXT_EXT = {".php", ".js", ".css", ".json", ".txt", ".html", ".pot", ".md", ".svg", ".xml"}
+SKIP_DIRS = {"node_modules", ".git", "locale", "cmaps", "standard_fonts"}
+MAX_HITS = 25          # per check, so a noisy pattern cannot flood the report
+MINIFIED_LINE = 1000   # a line longer than this is treated as minified: report colN
+
+KNOWN_REMOTE = [
+    "cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com",
+    "fonts.gstatic.com", "ajax.googleapis.com", "google-analytics.com", "googletagmanager.com",
+    "ps.w.org", "s.w.org", "use.fontawesome.com", "kit.fontawesome.com", "cdn.plyr.io",
+    "maxcdn.bootstrapcdn.com", "stackpath.bootstrapcdn.com", "code.jquery.com",
+    "connect.facebook.net", "platform.twitter.com", "www.youtube.com/iframe_api",
+]
+TRIAL_PATTERNS = {
+    "hardcoded false gate": r"function\s+\w*(available|premium|is_pro|isPro|can_use|has_pro|licen[cs]e)\w*\s*\([^)]*\)\s*\{\s*return\s+false\s*;",
+    "pro_required / premium response": r"pro_required|premium_required|requires?_pro",
+    "isPremium / isPro flag": r"\bis_?[Pp]remium\b|\bisPro\b|\bis_pro\b",
+    "Freemius premium checks": r"can_use_premium_code|is_paying|is__premium_only|__premium_only",
+    "lock / unlock upsell wording": r"['\"`][^'\"`\n]{0,100}\b(?:locked|unlock(?:s|ed)?)\b[^'\"`\n]{0,100}['\"`]",
+    "Pro badge": r"pro-badge|pro_badge|ProBadge|ProTag|pro-tag",
+}
+PHP_RISK = {
+    "eval/exec family": r"\b(eval|create_function|system|exec|shell_exec|passthru|proc_open|popen)\s*\(",
+    "printed <script>/<style>": r"<script[\s>]|<style[\s>]",
+    "HEREDOC/NOWDOC": r"<<<\s*['\"]?\w+",
+    "session/ini/time limit": r"\b(session_start|ini_set|set_time_limit|error_reporting)\s*\(",
+    "remote read without HTTP API": r"file_get_contents\s*\(\s*['\"]https?:|\bcurl_(?!version)\w+\s*\(",
+    "move_uploaded_file": r"\bmove_uploaded_file\s*\(",
+    "wp-load / wp-config include": r"(require|include)(_once)?[^;]*wp-(load|config)\.php",
+    "hardcoded plugin dir": r"\bWP_PLUGIN_(DIR|URL)\b|/wp-content/plugins/",
+    "unprepared query with variable": r"\$wpdb->(query|get_results|get_row|get_var|get_col)\(\s*\"[^\"]*\$(?!wpdb->)",
+    "__return_true permission": r"permission_callback['\"]?\s*=>\s*['\"]__return_true",
+    "nopriv AJAX": r"wp_ajax_nopriv_",
+    "sslverify false": r"sslverify['\"]?\s*=>\s*false",
+    "time()/rand() as asset version": r"wp_(enqueue|register)_(script|style)\([^;]*\b(time|rand|mt_rand|uniqid)\s*\(",
+}
+
+
+DOC_HOSTS = {"www.w3.org", "w3.org", "schema.org", "ns.adobe.com", "purl.org", "example.com",
+             "www.example.com", "www.apache.org", "apache.org", "mozilla.org", "www.mozilla.org",
+             "php.net", "www.php.net", "www.gnu.org", "gnu.org", "opensource.org", "github.com",
+             "developer.mozilla.org", "developer.wordpress.org", "make.wordpress.org", "core.trac.wordpress.org",
+             "schemas.wp.org", "reactjs.org", "bit.ly", "stackoverflow.com", "www.xfa.org", "json-schema.org"}
+THIRD_PARTY_HINTS = ("/vendor/", "/libs/", "/lib/", "pdfjs", "pdf.worker", "/dflip/", "three.min", "jquery", ".min.js")
+
+
+def is_comment(text, pos):
+    """True when pos sits on a comment line (//, *, #, /*) or inside an HTML comment."""
+    ls = text.rfind("\n", 0, pos) + 1
+    head = text[ls:pos].lstrip()
+    return head.startswith(("*", "//", "#", "/*", "<!--"))
+
+
+def third_party(path):
+    p = path.replace("\\", "/").lower()
+    return any(h in p for h in THIRD_PARTY_HINTS)
+
+
+def rel(path, root):
+    return os.path.relpath(path, root)
+
+
+def walk(root, include_vendor=True):
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
+        if not include_vendor and os.sep + "vendor" in d.replace(root, ""):
+            continue
+        for f in files:
+            yield os.path.join(d, f)
+
+
+def read(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def loc(text, pos, path, root):
+    """file:line or file:line colN (minified) plus ~40 chars of context."""
+    line_no = text.count("\n", 0, pos) + 1
+    line_start = text.rfind("\n", 0, pos) + 1
+    line_end = text.find("\n", pos)
+    line_end = len(text) if line_end == -1 else line_end
+    col = pos - line_start + 1
+    where = f"{rel(path, root)}:{line_no}"
+    if line_end - line_start > MINIFIED_LINE:
+        where += f" col{col}"
+        ctx = text[max(line_start, pos - 40):min(line_end, pos + 60)]
+    else:
+        ctx = text[line_start:line_end].strip()
+    ctx = ctx.replace("`", "'")
+    return where, (ctx[:160] + "…") if len(ctx) > 160 else ctx
+
+
+class Report:
+    def __init__(self):
+        self.sections = defaultdict(list)
+
+    def add(self, section, line):
+        if len(self.sections[section]) < MAX_HITS:
+            self.sections[section].append(line)
+        elif len(self.sections[section]) == MAX_HITS:
+            self.sections[section].append("… more hits not shown (raise MAX_HITS or grep directly)")
+
+    def render(self, header):
+        out = [header]
+        for sec, lines in self.sections.items():
+            out.append(f"\n## {sec}\n")
+            out.extend(f"- {l}" for l in lines)
+        return "\n".join(out) + "\n"
+
+
+def parse_header(main_text):
+    fields = {}
+    for key in ["Plugin Name", "Plugin URI", "Description", "Version", "Author", "Author URI",
+                "License", "License URI", "Text Domain", "Requires at least", "Requires PHP",
+                "Requires Plugins"]:
+        m = re.search(r"^[\s*#@/]*" + re.escape(key) + r":(.*)$", main_text, re.M)
+        if m:
+            fields[key] = m.group(1)
+    return fields
+
+
+def find_main_file(root):
+    for f in sorted(os.listdir(root)):
+        if f.endswith(".php"):
+            t = read(os.path.join(root, f))
+            if re.search(r"^[\s*]*Plugin Name:", t, re.M):
+                return os.path.join(root, f), t
+    return None, ""
+
+
+def ver_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        sys.exit(1)
+    root = os.path.abspath(sys.argv[1])
+    out_path = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
+    slug = os.path.basename(root.rstrip("/"))
+    R = Report()
+
+    files = [p for p in walk(root) if os.path.splitext(p)[1].lower() in TEXT_EXT]
+    texts = {p: read(p) for p in files}
+    own = {p: t for p, t in texts.items() if "/vendor/" not in p.replace(root, "")}
+    vendor = {p: t for p, t in texts.items() if "/vendor/" in p.replace(root, "")}
+
+    # ---------- Header, readme, versions ----------
+    main_path, main_text = find_main_file(root)
+    hdr = parse_header(main_text)
+    readme_path = os.path.join(root, "readme.txt")
+    readme = read(readme_path)
+    rm = {}
+    for key in ["Contributors", "Tags", "Requires at least", "Tested up to", "Stable tag",
+                "Requires PHP", "License", "License URI", "Donate link"]:
+        m = re.search(r"^" + re.escape(key) + r":(.*)$", readme, re.M)
+        if m:
+            rm[key] = m.group(1).strip()
+    name_m = re.search(r"^===\s*(.*?)\s*===", readme, re.M)
+    S = "Header and readme"
+    if main_path:
+        R.add(S, f"main file {rel(main_path, root)}; header fields: " + json.dumps({k: v.strip() for k, v in hdr.items()}, ensure_ascii=False))
+    else:
+        R.add(S, "NO main plugin file with a Plugin Name header found")
+    if hdr.get("Plugin Name") and name_m and hdr["Plugin Name"].strip() != name_m.group(1).strip():
+        R.add(S, f"name differs: header '{hdr['Plugin Name'].strip()}' vs readme '{name_m.group(1).strip()}'")
+    if hdr.get("Plugin Name", "").endswith((" ", "\t")):
+        R.add(S, "header Plugin Name has trailing whitespace")
+    for k in ["Requires at least", "Requires PHP"]:
+        a, b = hdr.get(k, "").strip(), rm.get(k, "")
+        if a != b:
+            R.add(S, f"{k}: header '{a}' vs readme '{b}'")
+    version = hdr.get("Version", "").strip()
+    if rm.get("Stable tag") and rm["Stable tag"] != version:
+        R.add(S, f"Stable tag '{rm['Stable tag']}' differs from Version '{version}'")
+    for p, t in own.items():
+        if p.endswith(".php"):
+            for m in re.finditer(r"define\(\s*['\"](\w*VER\w*)['\"]\s*,\s*['\"]([\d.]+)['\"]", t):
+                if m.group(2) != version and not re.search(r"IMPORT|DB|SCHEMA|API|MIN", m.group(1)):
+                    w, c = loc(t, m.start(), p, root)
+                    R.add(S, f"{w} constant {m.group(1)}='{m.group(2)}' differs from Version '{version}'")
+    if version:
+        newer = set()
+        for p, t in own.items():
+            for m in re.finditer(r"(?<![\d.])(\d+\.\d+\.\d+)(?![\d.])", t):
+                v = m.group(1)
+                if ver_tuple(v) > ver_tuple(version) and ver_tuple(v)[:2] == ver_tuple(version)[:2]:
+                    w, c = loc(t, m.start(), p, root)
+                    newer.add(f"{w} mentions {v} > Version {version}: {c}")
+        for n in sorted(newer)[:MAX_HITS]:
+            R.add("Version newer than header (unbumped release?)", n)
+    tags = [t.strip() for t in rm.get("Tags", "").split(",") if t.strip()]
+    R.add(S, f"Tags ({len(tags)}): {', '.join(tags)}" + ("  <- over 5 (checklist)" if len(tags) > 5 else ""))
+    R.add(S, f"Tested up to: {rm.get('Tested up to')} (compare with the live version check in the prompt)")
+    short = ""
+    m = re.search(r"===.*?===\s*\n(?:[A-Za-z ]+:.*\n)+\s*\n(.+)", readme)
+    if m:
+        short = m.group(1).strip()
+        R.add(S, f"short description {len(short)} chars" + ("  <- over 150" if len(short) > 150 else ""))
+    first_cl = re.search(r"== Changelog ==\s*\n+\s*=\s*([^=\n]+?)\s*=", readme)
+    if first_cl:
+        R.add(S, f"first changelog heading: '{first_cl.group(1)}'")
+    R.add(S, "readme mentions source code / public repo: " + ("yes" if re.search(r"source code|github\.com|gitlab\.com|bitbucket\.org", readme, re.I) else "NO"))
+    for sec in ["External services", "Privacy", "Upgrade Notice", "Screenshots"]:
+        present = "present" if re.search(r"^=+\s*" + sec, readme, re.M | re.I) else "absent"
+        R.add(S, f"readme section '{sec}': {present}")
+    desc = re.search(r"== Description ==(.*?)(?:\n== )", readme, re.S)
+    if desc:
+        words = len(re.findall(r"[A-Za-z0-9]+", re.sub(r"\(https?://[^)]+\)|https?://\S+", "", desc.group(1))))
+        R.add(S, f"Description section ≈ {words} words (cut at 2,500; only an issue if over)")
+
+    # ---------- Remote hosts ----------
+    S = "Remote hosts (check each against readme External services and guidelines 7/8)"
+    host_hits = defaultdict(list)
+    for p, t in texts.items():
+        for m in re.finditer(r"(?:https?:|(?<=['\"(=`]))//([a-z0-9.-]+\.[a-z]{2,})(/[^\s'\"`)<>]*)?", t, re.I):
+            host = m.group(1).lower()
+            if host in DOC_HOSTS or is_comment(t, m.start()):
+                continue
+            host_hits[host].append((p, m.start()))
+    def _known(h):
+        return any(k in h or h in k for k in KNOWN_REMOTE)
+    for host, hits in sorted(host_hits.items(), key=lambda kv: (not _known(kv[0]), -len(kv[1]), kv[0])):
+        p, pos = hits[0]
+        w, c = loc(texts[p], pos, p, root)
+        in_readme = host in readme
+        known = any(k in host or host in k for k in KNOWN_REMOTE)
+        flag = ("KNOWN CDN/REMOTE ASSET HOST " if known else "") + ("" if in_readme else "NOT IN README ")
+        if known or not in_readme:
+            R.add(S, f"{flag}{host} x{len(hits)} first at {w}: {c}")
+    S2 = "Remote calls in code (wp_remote_*, download_url, enqueue of URLs, fetch to absolute URLs)"
+    for p, t in texts.items():
+        for m in re.finditer(r"wp_(safe_)?remote_(get|post|request|head)\s*\(|download_url\s*\(|wp_(enqueue|register)_(script|style)\([^;]{0,200}?['\"](?:https?:)?//", t):
+            w, c = loc(t, m.start(), p, root)
+            R.add(S2, f"{w}: {c}")
+
+    # ---------- Trialware ----------
+    for name, pat in TRIAL_PATTERNS.items():
+        for p, t in own.items():
+            if third_party(p) or (p.endswith(".css") and "badge" not in name):
+                continue
+            if p.endswith(".pot"):
+                continue
+            for m in re.finditer(pat, t):
+                if is_comment(t, m.start()) and "gate" not in name:
+                    continue
+                if "upsell" in name and not re.search(r"pro\b|premium|upgrade|licen[cs]e|purchase|pricing|paid|plan", m.group(0), re.I):
+                    continue
+                w, c = loc(t, m.start(), p, root)
+                R.add(f"Trialware signal: {name}", f"{w}: {c}")
+
+    # ---------- PHP risks ----------
+    for p, t in own.items():
+        if not p.endswith(".php"):
+            continue
+        head = t[:3000]
+        if "ABSPATH" not in head and "WP_UNINSTALL_PLUGIN" not in head and not re.match(r"\s*<\?php\s+return\s+array", t):
+            R.add("PHP file without ABSPATH guard near the top", rel(p, root))
+        for name, pat in PHP_RISK.items():
+            for m in re.finditer(pat, t):
+                if is_comment(t, m.start()):
+                    continue
+                w, c = loc(t, m.start(), p, root)
+                R.add(f"PHP: {name}", f"{w}: {c}")
+    for p, t in vendor.items():
+        if p.endswith(".php"):
+            for name in ["eval/exec family", "sslverify false", "remote read without HTTP API"]:
+                for m in re.finditer(PHP_RISK[name], t):
+                    if is_comment(t, m.start()):
+                        continue
+                    w, c = loc(t, m.start(), p, root)
+                    R.add(f"Vendor PHP: {name}", f"{w}: {c}")
+
+    # ---------- i18n ----------
+    td = hdr.get("Text Domain", slug).strip() or slug
+    domains = defaultdict(list)
+    for p, t in own.items():
+        if p.endswith(".php"):
+            for m in re.finditer(r"\b(?:__|_e|_x|_ex|_n|_nx|esc_html__|esc_html_e|esc_attr__|esc_attr_e|esc_html_x|esc_attr_x)\s*\((?:[^()]|\([^()]*\))*?,\s*([^,()]+?)\s*\)", t):
+                d = m.group(1).strip()
+                if d.strip("'\"") != td:
+                    domains[d].append(loc(t, m.start(), p, root)[0])
+    for d, where in domains.items():
+        R.add("i18n: text domain other than " + td, f"{d} x{len(where)} e.g. {', '.join(where[:3])}")
+    for p, t in own.items():
+        if p.endswith(".js"):
+            for m in re.finditer(r"function __\(\w+,\w+\)\{return \w+\}|const __ = \(?\w+\)? => \w+", t):
+                w, c = loc(t, m.start(), p, root)
+                R.add("i18n: JS __() stub (strings untranslatable)", f"{w}: {c}")
+    sst = sorted(set(re.findall(r"wp_set_script_translations\(\s*['\"]([\w-]+)", "\n".join(t for p, t in own.items() if p.endswith(".php")))))
+    R.add("i18n: handles with wp_set_script_translations", ", ".join(sst) or "none")
+    csf_total, csf_files = 0, 0
+    for p, t in vendor.items():
+        if p.endswith(".php"):
+            n = len(re.findall(r",\s*['\"]csf['\"]\s*\)", t))
+            if n:
+                csf_total += n
+                csf_files += 1
+    if csf_total:
+        R.add("i18n: vendor strings in another text domain", f"csf: {csf_total} strings in {csf_files} vendor files (see vendor-findings.md)")
+
+    # ---------- Blocks ----------
+    for p, t in own.items():
+        if p.endswith("block.json"):
+            try:
+                j = json.loads(t)
+            except ValueError:
+                R.add("Blocks", f"{rel(p, root)}: invalid JSON")
+                continue
+            R.add("Blocks", f"{rel(p, root)}: name={j.get('name')} apiVersion={j.get('apiVersion')} textdomain={j.get('textdomain')} title={j.get('title')}"
+                  + ("  <- apiVersion below 3" if (j.get('apiVersion') or 0) < 3 else ""))
+
+    # ---------- Libraries and vendor fingerprints ----------
+    LIBS = [
+        ("PDF.js", r"(?:apiVersion|pdfjsVersion)\s*[:=]\s*['\"]([\d.]+)"),
+        ("PDF.js (version:)", r"version:\s*['\"](\d+\.\d+\.\d+)['\"][^;]{0,80}build:"),
+        ("three.js", r"REVISION\s*=\s*['\"](\d+)"),
+        ("Fuse.js", r"Fuse\.js v([\d.]+)|version\s*=\s*['\"]([\d.]+)['\"][^;]{0,40}Fuse"),
+        ("jQuery (bundled)", r"jQuery (?:JavaScript Library )?v([\d.]+)"),
+        ("React (bundled)", r"react-dom\.production\.min\.js|React v([\d.]+)"),
+        ("Swiper", r"Swiper ([\d.]+)"),
+        ("Plyr", r"plyr v?([\d.]+)"),
+        ("Chart.js", r"Chart\.js v([\d.]+)"),
+        ("SweetAlert2", r"sweetalert2 v([\d.]+)"),
+        ("lodash (bundled)", r"lodash ([\d.]+)|VERSION\s*=\s*['\"]([\d.]+)['\"][^;]{0,60}lodash"),
+        ("Codestar", r"public static \$version\s*=\s*['\"]([\d.]+)"),
+        ("Codestar premium flag", r"public static \$premium\s*=\s*(true|false)"),
+        ("Freemius SDK", r"\$this_sdk_version\s*=\s*['\"]([\d.]+)"),
+        ("DearFlip/DearViewer", r"version:\s*['\"]([\d.]+)['\"],\s*\n?\s*autoDetectLocation"),
+    ]
+    S = "Bundled libraries (compare with library-versions.md; vendor results in vendor-findings.md)"
+    seen = set()
+    for p, t in texts.items():
+        if not (p.endswith(".js") or p.endswith(".php")):
+            continue
+        for name, pat in LIBS:
+            m = re.search(pat, t)
+            if m:
+                v = next((g for g in m.groups() if g), "present") if m.groups() else "present"
+                key = (name, v, rel(p, root))
+                if key not in seen:
+                    seen.add(key)
+                    R.add(S, f"{name} {v} in {rel(p, root)}")
+    for p, t in texts.items():
+        r_ = rel(p, root)
+        looks_third_party = r_.endswith((".min.js", ".min.css")) or third_party(p) or len(t) > 100000
+        if (p.endswith((".js", ".css")) and not r_.startswith(("build/", "vendor/")) and looks_third_party
+                and not re.search(r"licen[cs]e|copyright|\(c\)|@preserve|/\*!", t[:3000], re.I)):
+            R.add("Third-party file without a licence header (check)", rel(p, root))
+
+    # ---------- Packaging ----------
+    S = "Packaging"
+    for d, dirs, fs in os.walk(root):
+        for x in dirs + fs:
+            full = os.path.join(d, x)
+            if x.startswith(".") or x in ("node_modules", "__MACOSX") or x.endswith((".zip", ".log", ".map", ".phar")) or x in ("composer.json", "package.json", "package-lock.json", "phpunit.xml", ".env"):
+                R.add(S, f"{rel(full, root)}")
+    inst = os.path.join(root, "vendor/composer/installed.json")
+    if os.path.exists(inst):
+        t = read(inst)
+        if re.search(r'"dev"\s*:\s*true', t):
+            R.add(S, "vendor/composer/installed.json has \"dev\": true (rebuild with --no-dev)")
+    # Unreferenced assets: a file whose name appears in no other text file.
+    corpus = "\n".join(texts.values())
+    for p in walk(root):
+        r = rel(p, root)
+        if not r.startswith(("assets/", "images/", "img/", "lib/", "libs/")):
+            continue
+        base = os.path.basename(p)
+        stem = os.path.splitext(base)[0]
+        if base.endswith((".md", ".txt")) or base == "LICENSE":
+            continue
+        prefix = re.split(r"[-_]", stem)[0]
+        dynamic = prefix != stem and re.search(re.escape(prefix) + r"[-_]\$\{|" + re.escape(prefix) + r"[-_]['\"]\s*\+", corpus)
+        # A path built from the folder plus a variable: 'watermark/' . $key . '.svg' or `images/${name}.svg`.
+        parent = os.path.basename(os.path.dirname(p))
+        built = re.search(re.escape(parent) + r"/['\"`]\s*(\.|\+)|" + re.escape(parent) + r"/\$\{", corpus)
+        if base not in corpus and not dynamic and not built:
+            R.add("Possibly unused file (name referenced nowhere; check dynamic paths)", r)
+
+    # ---------- Extended checks (2026-12-12): handbook, team posts, Plugin Check gaps ----------
+    extended_checks(R, root, texts, own, readme, hdr, slug)
+
+    header = (f"# Pre-scan: {slug}\n\nCandidates only. Run each through the real-issue test and precedents.md "
+              f"before it becomes a finding. Files scanned: {len(texts)} text files ({len(own)} own, {len(vendor)} vendor).\n")
+    report = R.render(header)
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as fh:
+            fh.write(report)
+        print(f"Wrote {out_path} ({len(report.splitlines())} lines)")
+    else:
+        print(report)
+
+
+# =====================================================================================
+# Extended checks, added 2026-12-12 after the plugin-c 2.2.0 review (precedents C4-C7).
+# Sources: Plugins Team handbook "Review Checklist" / "Review Walkthrough", make.wordpress.org/plugins
+# posts, and Plugin Check 2.2.0 (checks it runs only on PHP, or that a phpcs:ignore comment hides).
+# Every section names the blocking-rules.md rule it feeds. Still candidates, not findings.
+# =====================================================================================
+OK_HOSTS = ("wordpress.org", "w.org", "wp.org", "localhost", "127.0.0.1", "gravatar.com")
+SHORTENERS = ("bit.ly", "tinyurl.com", "goo.gl", "t.co", "ow.ly", "is.gd", "buff.ly", "rebrand.ly",
+              "cutt.ly", "shorturl.at", "rb.gy", "tiny.cc", "s.id", "v.gd", "lnkd.in", "amzn.to")
+TRACKERS = {
+    "Google Analytics / gtag / GTM": r"google-analytics\.com|googletagmanager\.com|\bgtag\s*\(|\bga\s*\(\s*['\"](?:create|send)",
+    "Hotjar / Clarity / FullStory / LogRocket": r"hotjar\.com|clarity\.ms|fullstory\.com|logrocket\.(?:com|io)",
+    "Mixpanel / Segment / Amplitude / PostHog / Heap": r"mixpanel\.com|cdn\.segment\.com|api\.segment\.io|amplitude\.com|posthog\.com|heap(?:analytics)?\.(?:com|io)",
+    "Facebook pixel / LinkedIn / TikTok pixel": r"\bfbq\s*\(|connect\.facebook\.net/[^'\"]*fbevents|snap\.licdn\.com|analytics\.tiktok\.com",
+    "Sentry / Bugsnag (error reporting = data off-site)": r"(?:ingest\.)?sentry\.io|browser\.sentry-cdn\.com|bugsnag\.com",
+    "Chat / support widgets": r"widget\.intercom\.io|client\.crisp\.chat|embed\.tawk\.to|js\.driftt\.com|static\.zdassets\.com",
+    "sendBeacon / tracking pixel": r"navigator\.sendBeacon\s*\(|new\s+Image\s*\(\s*\)\s*\.src\s*=",
+}
+JQ4_REMOVED = r"(?:\$|jQuery)\.(trim|isArray|parseJSON|type|now|isNumeric|isFunction|isWindow|camelCase|nodeName|cssProps|unique|holdReady)\s*\("
+SECRET_PATTERNS = r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}|\bAIza[0-9A-Za-z_-]{35}\b|\bxox[bpas]-[0-9A-Za-z-]{10,}|\bghp_[0-9A-Za-z]{36}\b|\bAKIA[0-9A-Z]{16}\b|\bsk_live_[0-9A-Za-z]{20,}"
+TRADEMARK_STARTS = ['adobe', 'adsense', 'advanced-custom-fields', 'adwords', 'akismet', 'all-in-one-wp-migration', 'amazon',
+    'android', 'apple', 'applenews', 'applepay', 'aws', 'azon', 'bbpress', 'bing', 'booking-com', 'bootstrap', 'buddypress',
+    'chatgpt', 'chat-gpt', 'cloudflare', 'contact-form-7', 'cpanel', 'disqus', 'divi', 'dropbox', 'easy-digital-downloads',
+    'elementor', 'envato', 'fbook', 'facebook', 'fb', 'fedex', 'feedburner', 'firefox', 'fontawesome', 'font-awesome',
+    'ganalytics', 'gberg', 'github', 'givewp', 'google', 'googlebot', 'googles', 'gravity-form', 'gravity-forms', 'gravityforms',
+    'gtmetrix', 'gutenberg', 'guten', 'hubspot', 'ig', 'insta', 'instagram', 'internet-explorer', 'ios', 'jetpack', 'macintosh',
+    'macos', 'mailchimp', 'microsoft', 'ninja-forms', 'oculus', 'onlyfans', 'only-fans', 'opera', 'paddle', 'paypal', 'pinterest',
+    'plugin', 'skype', 'stripe', 'tiktok', 'tik-tok', 'trustpilot', 'twitch', 'twitter', 'tweet', 'ups', 'usps', 'vvhatsapp',
+    'vvcommerce', 'vva', 'vvoo', 'wa', 'whatsapp', 'whats-app', 'watson', 'windows', 'wocommerce', 'woocom', 'woocommerce',
+    'woocomerce', 'woo-commerce', 'woo', 'wo', 'wordpress', 'wordpess', 'wpress', 'wp-mail-smtp', 'yandex', 'yahoo', 'yoast',
+    'youtube', 'you-tube']  # Plugin Check 2.2.0 Trademarks_Check::TRADEMARK_SLUGS (wp-/wc- only warn there)
+
+
+def _host_of(url):
+    m = re.match(r"(?:https?:)?//([a-z0-9.-]+)", url, re.I)
+    return m.group(1).lower() if m else ""
+
+
+def _statement(t, pos):
+    """The PHP statement around pos: from the previous ; { } to the next ;."""
+    a = max(t.rfind(";", 0, pos), t.rfind("{", 0, pos), t.rfind("}", 0, pos)) + 1
+    b = t.find(";", pos)
+    return t[a:(b if b != -1 else len(t))]
+
+
+def extended_checks(R, root, texts, own, readme, hdr, slug):
+    own_js = {p: t for p, t in own.items() if p.endswith(".js") and not third_party(p)}
+    all_js = {p: t for p, t in own.items() if p.endswith(".js")}  # includes compiled bundles (shared vendor admin libraries etc.)
+    php = {p: t for p, t in own.items() if p.endswith(".php")}
+
+    # A21 / precedent C4: JS that calls a remote URL, and whether it runs when the page loads.
+    S = "[A21 · A28 · C4] JS remote call to an absolute URL (ON LOAD = runs without a click: phoning home unless it is the service the user set up)"
+    pat = re.compile(r"\b(fetch|axios(?:\.(?:get|post|request))?|\$\.(?:ajax|get|getJSON|post)|jQuery\.(?:ajax|get|getJSON|post)|\.open)\s*\(\s*[`'\"]((?:https?:)?//[^`'\"\s]+)")
+    for p, t in all_js.items():
+        for m in pat.finditer(t):
+            host = _host_of(m.group(2))
+            if not host or any(host.endswith(h) for h in OK_HOSTS):
+                continue
+            before = t[max(0, m.start() - 600):m.start()]
+            onload = bool(re.search(r"useEffect\)?\s*\(|useLayoutEffect\)?\s*\(|componentDidMount|DOMContentLoaded|\$\(\s*(?:document|function)|jQuery\(\s*(?:document|function)|window\.onload|addEventListener\(\s*['\"]load", before))
+            onclick = bool(re.search(r"onClick|addEventListener\(\s*['\"]click|\.on\(\s*['\"]click|\.click\(|onSubmit", before[-250:]))
+            tag = "ON LOAD" if onload and not onclick else ("on click" if onclick else "trigger unknown")
+            w, c = loc(t, m.start(), p, root)
+            R.add(S, f"{tag} · {host} · {w}: {c}")
+    S = "[A21 · A28 · C4] PHP remote call that runs on a load hook (init, admin_init, admin_menu, plugins_loaded, wp_loaded, current_screen, activation)"
+    for p, t in php.items():
+        for m in re.finditer(r"wp_(?:safe_)?remote_(?:get|post|request|head)\s*\(|download_url\s*\(|file_get_contents\s*\(\s*['\"]https?:", t):
+            if is_comment(t, m.start()):
+                continue
+            w, c = loc(t, m.start(), p, root)
+            hooks = re.findall(r"add_action\(\s*['\"](init|admin_init|admin_menu|plugins_loaded|wp_loaded|current_screen|admin_enqueue_scripts|wp_dashboard_setup)['\"]", t)
+            act = "register_activation_hook" in t
+            R.add(S, f"{w}: {c}  [file hooks: {', '.join(sorted(set(hooks))) or 'none'}{'; activation hook in file' if act else ''}]")
+
+    # A32 / A23 / precedent C5: installing, activating or deactivating other plugins.
+    S = "[A32 · A34 · C5] Installs / activates / deactivates plugins (only core screens may do it; deactivating ITSELF is allowed)"
+    pi = re.compile(r"wp/v2/plugins|wp\.updates\.(?:installPlugin|activatePlugin|ajax)|['\"]install-plugin['\"]|\bactivate_plugins?\s*\(|\bdeactivate_plugins\s*\(|\bPlugin_Upgrader\b|\bplugins_api\s*\(|TGM_Plugin_Activation|tgmpa\s*\(|activate-plugin_|action=activate&plugin=|\bdelete_plugins\s*\(")
+    for p, t in own.items():
+        if not p.endswith((".php", ".js")):
+            continue
+        for m in pi.finditer(t):
+            if is_comment(t, m.start()):
+                continue
+            stmt = t[m.start():m.start() + 120]
+            if "deactivate_plugins" in m.group(0) and re.search(r"plugin_basename\(\s*__FILE__|plugin_basename\(\s*\w+_FILE", stmt):
+                continue
+            w, c = loc(t, m.start(), p, root)
+            R.add(S, f"{w}: {c}")
+
+    # A60 / precedent C6: suppression comments the reviewers' scanner ignores.
+    S = "[A71 · A60–A62 · C6] phpcs:ignore / disable on a security sniff (reviewers ignore these: re-check the line as if the comment were not there)"
+    for p, t in php.items():
+        for m in re.finditer(r"phpcs:(?:ignore|disable)[^\n]*(?:Security|EscapeOutput|ValidatedSanitizedInput|NonceVerification|PreparedSQL|DirectDatabaseQuery|DirectQuery|NoCaching)|WPCS:\s*(?:XSS|CSRF|sanitization|input var|unprepared SQL)\s*ok", t, re.I):
+            w, c = loc(t, m.start(), p, root)
+            R.add(S, f"{w}: {c}")
+
+    # A60 / C6: a request value used with no sanitize / validate call in the same statement.
+    S = "[A60 · C6] Request superglobal used without sanitizing in the same statement"
+    ok = re.compile(r"sanitize_\w+\s*\(|\babsint\s*\(|\bintval\s*\(|\bfloatval\s*\(|\(\s*(?:int|bool|float)\s*\)|wp_verify_nonce|check_(?:admin|ajax)_referer|\bisset\s*\(|\bempty\s*\(|array_key_exists|\bin_array\s*\(|wp_kses\w*\s*\(|esc_\w+\s*\(|rest_sanitize_\w+|wp_validate_\w+|is_email\s*\(|[!=]==?\s*['\"\d]|['\"\d]\s*[!=]==?|preg_match\s*\(|ctype_\w+\s*\(|filter_var\s*\([^)]*FILTER_VALIDATE")
+    for p, t in php.items():
+        for m in re.finditer(r"\$_(GET|POST|REQUEST|COOKIE|SERVER|FILES)\s*\[", t):
+            if is_comment(t, m.start()):
+                continue
+            stmt = _statement(t, m.start())
+            if ok.search(stmt):
+                continue
+            w, c = loc(t, m.start(), p, root)
+            R.add(S, f"{w}: {c}")
+
+    # A24 + handbook Serviceware: "Connectivity to the service is not performed via an iframe in the dashboard";
+    # Walkthrough: "Inserting an iframe with a help doc" is offloading.
+    S = "[A29 · A24] iframe in plugin code (admin iframes to services, demos or help docs are not allowed; front-end oEmbed is fine)"
+    for p, t in own.items():
+        if not p.endswith((".php", ".js")):
+            continue
+        for m in re.finditer(r"<iframe\b|createElement\)?\(\s*['\"]iframe['\"]|\"iframe\"\s*===|['\"]iframe['\"]\s*,\s*\{\s*src", t):
+            if is_comment(t, m.start()):
+                continue
+            w, c = loc(t, m.start(), p, root)
+            R.add(S, f"{w}: {c}")
+
+    # Review Checklist: "Do not use URL shorteners"; affiliate links "unhidden ... not a custom shortened URL".
+    S = "[A36] URL shortener (Review Checklist: 'Do not use URL shorteners'; Plugin Check ShortURL sniff covers PHP only)"
+    for p, t in texts.items():
+        for m in re.finditer(r"(?:https?:)?//(" + "|".join(re.escape(h) for h in SHORTENERS) + r")/[A-Za-z0-9_-]+", t):
+            ctx = t[max(0, m.start() - 120):m.start()]
+            note = "  (inside a library error message: low risk, but reviewers' scanner may still flag it)" if re.search(r"minified error|Full error at|errors?\.html", ctx) else ""
+            w, c = loc(t, m.start(), p, root)
+            R.add(S, f"{w}: {c}{note}")
+
+    # A21 / A27: analytics, ads, error reporting, chat widgets.
+    for name, rx in TRACKERS.items():
+        for p, t in own.items():
+            if not p.endswith((".php", ".js", ".html")):
+                continue
+            for m in re.finditer(rx, t):
+                if is_comment(t, m.start()):
+                    continue
+                w, c = loc(t, m.start(), p, root)
+                R.add(f"[A37 · A21] Tracker / analytics: {name} (Review Checklist: 'No analytics or tracking by third parties')", f"{w}: {c}")
+
+    # A23 / G8: code fetched and run at runtime.
+    S = "[A23 · A22 · A97] Code loaded or executed at runtime (dynamic <script>, eval, new Function, remote import)"
+    for p, t in own.items():
+        if not p.endswith((".js", ".php")):
+            continue
+        for m in re.finditer(r"createElement\(\s*['\"]script['\"]\s*\)|\bnew\s+Function\s*\(|\beval\s*\(|import\(\s*['\"`]https?://|\$\.getScript\s*\(|jQuery\.getScript\s*\(", t):
+            if is_comment(t, m.start()):
+                continue
+            near = t[m.start():m.start() + 120]
+            # webpack/babel boilerplate: globalThis polyfill and the chunk loader (loads the plugin's own build files)
+            if near.startswith("new Function(\"return this\")") or near.startswith("new Function('return this')") or re.search(r"\.charset\s*=\s*['\"]utf-8['\"]|\.nc\)|chunk", t[m.start():m.start() + 200]):
+                continue
+            w, c = loc(t, m.start(), p, root)
+            R.add(S, f"{w}: {c}")
+
+    # Review Checklist: "No saving content locally to the plugin folder, as it is deleted on upgrades."
+    S = "[A81] Writes into the plugin folder (Review Checklist: save to wp_upload_dir() instead)"
+    for p, t in php.items():
+        for m in re.finditer(r"\b(?:file_put_contents|fopen|fwrite|copy|rename|mkdir|wp_mkdir_p|touch|unlink|->put_contents|->mkdir|->copy|->move)\s*\(", t):
+            if is_comment(t, m.start()):
+                continue
+            stmt = _statement(t, m.start())
+            if re.search(r"__DIR__|__FILE__|plugin_dir_path|WP_PLUGIN_DIR|[A-Z0-9_]+_(?:DIR|PATH)\b(?!_URL)", stmt) and not re.search(r"wp_upload_dir|WP_CONTENT_DIR|get_temp_dir|sys_get_temp_dir", stmt):
+                w, c = loc(t, m.start(), p, root)
+                R.add(S, f"{w}: {c}")
+
+    # A84 / Walkthrough: uninstall.php must start with the WP_UNINSTALL_PLUGIN check (Plugin Check uninstall_missing_constant_check).
+    for p, t in php.items():
+        if os.path.basename(p) == "uninstall.php" and not re.search(r"defined\s*\(\s*['\"]WP_UNINSTALL_PLUGIN['\"]", t[:3000]):
+            R.add("[A84] uninstall.php without the WP_UNINSTALL_PLUGIN check", rel(p, root))
+
+    # A65 (stricter than the original ABSPATH section above, which also accepts the word in a comment):
+    # the guard must be real code: defined( 'ABSPATH' ) / defined( 'WPINC' ) / WP_UNINSTALL_PLUGIN, outside comments.
+    for p, t in php.items():
+        code = re.sub(r"/\*.*?\*/", "", t[:4000], flags=re.S)
+        code = re.sub(r"(?m)^\s*(?://|#).*$", "", code)
+        if re.match(r"\s*<\?php\s+return\s+array", t):
+            continue
+        if not re.search(r"defined\s*\(\s*['\"](?:ABSPATH|WPINC|WP_UNINSTALL_PLUGIN)['\"]\s*\)", code):
+            only_defs = not re.search(r"(?m)^\s*(?:add_action|add_filter|echo|print|require|include|\$|new\s|[a-z_]+\s*\()", re.sub(r"(?s)(class|function|interface|trait)\s+\w+.*", "", code))
+            R.add("[A65] PHP file without a real ABSPATH/WPINC check in code (Plugin Check missing_direct_file_access_protection)",
+                  rel(p, root) + ("  (definitions only: low risk)" if only_defs else ""))
+
+    # A31: every admin notice hook, for a manual screen/dismiss check.
+    S = "[A31] admin_notices / all_admin_notices / network_admin_notices hooks (check: which screens, dismissible, goes away when fixed)"
+    for p, t in php.items():
+        for m in re.finditer(r"add_action\(\s*['\"](?:all_|network_|user_)?admin_notices['\"]", t):
+            w, c = loc(t, m.start(), p, root)
+            file_has_dismiss = "is-dismissible" in t or "dismiss" in t.lower()
+            screen_check = bool(re.search(r"get_current_screen|\$pagenow|\$_GET\[\s*['\"]page['\"]|hook_suffix", t))
+            R.add(S, f"{w}: {c}  [dismiss code in file: {'yes' if file_has_dismiss else 'NO'}; screen check in file: {'yes' if screen_check else 'NO'}]")
+
+    # A33 / Plugin Check five_star_reviews_detected: linking to 5-star filtered reviews; review-for-reward wording.
+    S = "[A98 · A33] Review manipulation (5-star review links, rewards for reviews)"
+    for p, t in own.items():
+        for m in re.finditer(r"(?:wordpress\.org|wp\.org)/[^\s'\"]*reviews/?\?filter=5|(?:discount|coupon|free\s+pro|unlock|reward|gift)[^.\n]{0,80}\b(?:review|rating|5\s*stars?|five[- ]stars?)\b", t, re.I):
+            w, c = loc(t, m.start(), p, root)
+            R.add(S, f"{w}: {c}")
+
+    # A60 (security): hardcoded secrets / API keys in shipped files.
+    for p, t in texts.items():
+        for m in re.finditer(SECRET_PATTERNS, t):
+            w, c = loc(t, m.start(), p, root)
+            R.add("[A79] Hardcoded secret / API key in a shipped file", f"{w}: {c[:60]}…")
+
+    # A46 / G17 + Plugin Check Trademarks_Check: name/slug starting with a restricted term; Walkthrough restricted terms.
+    S = "[A93 · A46] Trademark / restricted term in Plugin Name or slug (Plugin Check trademarked_term; Walkthrough: 'wordpress', 'theme', 'plugin')"
+    name_slug = re.sub(r"[^a-z0-9]+", "-", hdr.get("Plugin Name", "").lower()).strip("-")
+    for label, val in (("slug", slug.lower()), ("Plugin Name", name_slug)):
+        for term in TRADEMARK_STARTS:
+            if val == term or val.startswith(term + "-"):
+                if term == "woocommerce" and re.search(r"-(?:for|with|using|and)-woocommerce$", val):
+                    continue
+                R.add(S, f"{label} '{val}' starts with restricted term '{term}'")
+        for term in ("wordpress", "theme", "plugin"):
+            if re.search(r"(?:^|-)" + term + r"(?:-|$)", val):
+                R.add(S, f"{label} '{val}' contains '{term}' (allowed only if the plugin manages {term}s)")
+
+    # A48 (2025-07-28 post): readme must be in English. Heuristic: share of non-Latin letters.
+    letters = re.findall(r"[^\W\d_]", readme)
+    if letters:
+        non_latin = sum(1 for ch in letters if ord(ch) > 0x24F)
+        if non_latin / len(letters) > 0.15:
+            R.add("[A48] readme.txt may not be in English (team post 2025-07-28)", f"{non_latin} of {len(letters)} letters are non-Latin")
+
+    # A86 (Review Checklist): "If no support is provided, the readme must indicate such in clear terms." Info only.
+    # A41 / Plugin Check readme checks the scanner can do offline.
+    S = "[A49 · A41] Readme header checks (Plugin Check Plugin_Readme_Check, offline part)"
+    rmh = dict(re.findall(r"^(Contributors|Tags|Requires at least|Tested up to|Stable tag|Requires PHP|License|License URI|Donate link):\s*(.*)$", readme, re.M))
+    for k in ("Contributors", "Tested up to", "Stable tag", "License"):
+        if k not in rmh:
+            R.add(S, f"readme header '{k}' missing")
+    if re.search(r"^Stable tag:\s*trunk\s*$", readme, re.M | re.I):
+        R.add(S, "Stable tag is 'trunk' (Common issues 'Incorrect Stable Tag')")
+    if re.search(r"Here is a short description of the plugin|=== Plugin Name ===", readme):
+        R.add(S, "default readme template text left in (Plugin Check default_readme_text)")
+    for k in ("Requires at least", "Requires PHP", "Tested up to"):
+        if k in hdr and k in rmh and hdr[k].strip() != rmh[k].strip():
+            R.add(S, f"{k}: header '{hdr[k].strip()}' vs readme '{rmh[k].strip()}' (Plugin Check readme_mismatched_header_*)")
+    if "Tested up to" in hdr:
+        R.add(S, "'Tested up to' in the plugin header: Plugin Check plugin_header_tested_up_to_not_allowed? (belongs in readme only)")
+    if rmh.get("Donate link") and _host_of(rmh["Donate link"]) in SHORTENERS:
+        R.add(S, "Donate link uses a URL shortener")
+    for c in [x.strip() for x in rmh.get("Contributors", "").split(",") if x.strip()]:
+        if not re.fullmatch(r"[a-z0-9_.@-]+", c):
+            R.add(S, f"contributor '{c}' is not a valid WordPress.org username format (lowercase)")
+
+    # A42 / C7: every URL the reviewers will click. Tested live by url-check.py.
+    S = "[A42 · C7] URLs to test with url-check.py (header, readme service terms/privacy, Donate link)"
+    for k in ("Plugin URI", "Author URI", "Update URI"):
+        if hdr.get(k):
+            R.add(S, f"header {k}: {hdr[k].strip()}")
+    # Added 2026-12-12 (plugin-c 2.2.1): Plugin Handbook header-requirements, Plugin URI:
+    # "This must be unique to your plugin. You cannot use a WordPress.org URL here." Plugin Check
+    # does not test this (its discouraged domains are example.com etc.); Author URI on wordpress.org is allowed.
+    if hdr.get("Plugin URI") and re.search(r"(^|[/.])wordpress\.org", _host_of(hdr["Plugin URI"].strip()) or ""):
+        R.add("[A49] Plugin URI on WordPress.org (Plugin Handbook: 'You cannot use a WordPress.org URL here')", hdr["Plugin URI"].strip())
+    if "Update URI" in hdr and not re.search(r"wordpress\.org|w\.org", hdr["Update URI"]):
+        R.add("[A23] Update URI header points off WordPress.org (custom updater signal)", hdr["Update URI"].strip())
+
+    # Forward-looking (Part B now; WordPress plans jQuery 4 for 7.3): APIs removed in jQuery 4.
+    for p, t in own_js.items():
+        for m in re.finditer(JQ4_REMOVED, t):
+            if is_comment(t, m.start()):
+                continue
+            w, c = loc(t, m.start(), p, root)
+            R.add("[Part B · upcoming] jQuery API removed in jQuery 4 (WordPress 7.3 plans jQuery 4; 7.2 ships Migrate 3.6 warnings)", f"{w}: {c}")
+
+    # Packaging extras from Plugin Check File_Type_Check (A80).
+    S = "[A96 · A80] Plugin Check File_Type_Check signals (hidden, VCS, archives, phar, AI-instruction, .github, unexpected .md)"
+    for d, dirs, files in os.walk(root):
+        for x in list(dirs):
+            r = rel(os.path.join(d, x), root)
+            if x in (".git", ".svn", ".hg", ".github", ".gitlab", ".cursor", ".claude", ".windsurf", ".vscode", ".idea", "node_modules", "tests", "test", "__tests__", ".wordpress-org"):
+                R.add(S, f"folder {r}/")
+        for f in files:
+            r = rel(os.path.join(d, f), root)
+            low = f.lower()
+            if f.startswith(".") or low.endswith((".zip", ".gz", ".tgz", ".tar", ".rar", ".7z", ".phar", ".exe", ".sh", ".bat", ".sql", ".log", ".bak", ".orig")) or low in ("claude.md", "agents.md", ".cursorrules", "copilot-instructions.md", "gemini.md", "phpunit.xml", "phpunit.xml.dist", ".phpcs.xml", "phpcs.xml", "phpcs.xml.dist"):
+                R.add(S, f"file {r}")
+            elif low.endswith(".md") and low not in ("readme.md", "changelog.md", "license.md", "security.md", "contributing.md"):
+                R.add(S, f"markdown file {r} (Plugin Check unexpected_markdown_file: check it is not dev notes)")
+            if re.search(r"[^A-Za-z0-9._-]", f):
+                R.add(S, f"badly named file {r} (Plugin Check badly_named_files)")
+
+
+if __name__ == "__main__":
+    main()

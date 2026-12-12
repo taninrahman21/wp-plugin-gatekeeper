@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<!--
+  Strict ruleset used by pcp-run.sh. __PCP__ is replaced with the Plugin Check plugin folder.
+  = Plugin Check's own review ruleset (what WordPress.org runs) + the security, prefix and i18n sniffs
+  that its separate checks use, all as errors. Run with ignore-annotations (precedent C6).
+-->
+<ruleset name="AuditKitStrict">
+	<description>WordPress.org review: Plugin Check rules plus security, prefixing and i18n sniffs.</description>
+	<rule ref="__PCP__/phpcs-rulesets/plugin-review.xml"/>
+	<!-- Security category of Plugin Check -->
+	<rule ref="WordPress.Security.EscapeOutput"/>
+	<rule ref="WordPress.Security.ValidatedSanitizedInput"><type>error</type></rule>
+	<rule ref="WordPress.Security.NonceVerification"><type>error</type></rule>
+	<rule ref="WordPress.Security.SafeRedirect"/>
+	<rule ref="WordPress.DB.DirectDatabaseQuery"/>
+	<rule ref="PluginCheck.Security.DirectDB"/>
+	<rule ref="PluginCheck.Security.VerifyNonce"/>
+	<rule ref="PluginCheck.Security.AIConnectorAPIKey"/>
+	<!-- Plugin Repo category sniffs -->
+	<rule ref="PluginCheck.CodeAnalysis.Offloading"/>
+	<rule ref="PluginCheck.CodeAnalysis.EnqueuedResourceOffloading"/>
+	<rule ref="PluginCheck.CodeAnalysis.SettingSanitization"/>
+	<rule ref="PluginCheck.CodeAnalysis.WriteFile"/>
+	<rule ref="PluginCheck.CodeAnalysis.Localhost"/>
+	<rule ref="PluginCheck.CodeAnalysis.PHPErrorReporting"/>
+	<rule ref="PluginCheck.CodeAnalysis.AIProvider"/>
+	<rule ref="WordPress.NamingConventions.PrefixAllGlobals"/>
+	<rule ref="WordPress.WP.EnqueuedResources"/>
+	<rule ref="WordPress.WP.EnqueuedResourceParameters"/>
+	<!-- General: i18n -->
+	<rule ref="WordPress.WP.I18n"/>
+	<rule ref="Squiz.PHP.Eval"/>
+</ruleset>

@@ -1,0 +1,4 @@
+.DS_Store
+!skills/audit/kit/selftest/bad-fixture/.DS_Store
+__pycache__/
+*.pyc
