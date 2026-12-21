@@ -346,6 +346,8 @@ def main():
         ("lodash (bundled)", r"lodash ([\d.]+)|VERSION\s*=\s*['\"]([\d.]+)['\"][^;]{0,60}lodash"),
         ("Codestar", r"public static \$version\s*=\s*['\"]([\d.]+)"),
         ("Codestar premium flag", r"public static \$premium\s*=\s*(true|false)"),
+        # Added 2026-12-21: deprecated upstream ("# Deprecated" README, last release 2018-06-29): A51. Ships inside Codestar's plugins.js.
+        ("Chosen [deprecated upstream: A51 unless removed]", r"Chosen,? v?([\d.]+),? a Select Box Enhancer|Chosen v([\d.]+)"),
         ("Freemius SDK", r"\$this_sdk_version\s*=\s*['\"]([\d.]+)"),
         ("DearFlip/DearViewer", r"version:\s*['\"]([\d.]+)['\"],\s*\n?\s*autoDetectLocation"),
     ]
@@ -509,18 +511,68 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
             w, c = loc(t, m.start(), p, root)
             R.add(S, f"{w}: {c}")
 
-    # A60 / C6: a request value used with no sanitize / validate call in the same statement.
+    # A60 / C6: a request value used with no sanitize / validate call around it.
+    # Changed 2026-12-21 (plugin-f, plugin-g, plugin-h re-audit): the check used to pass a whole statement when it
+    # held isset()/empty() or any sanitizer name, even inside a comment. That hid
+    #   if ( isset( $_POST['x'] ) ) { // phpcs:ignore ... cast through absint() below
+    #       $raw = json_decode( wp_unslash( $_POST['x'] ), true );
+    # and `( isset( $_POST['d'] ) && is_string( $_POST['d'] ) ) ? json_decode( wp_unslash( $_POST['d'] ) ) : null`.
+    # Now each occurrence is judged on its own, with comments stripped, and bundled framework PHP is checked too
+    # (reviewers read vendor code; strict PHPCS in pcp-run.sh step 2 skips it).
     S = "[A60 · C6] Request superglobal used without sanitizing in the same statement"
-    ok = re.compile(r"sanitize_\w+\s*\(|\babsint\s*\(|\bintval\s*\(|\bfloatval\s*\(|\(\s*(?:int|bool|float)\s*\)|wp_verify_nonce|check_(?:admin|ajax)_referer|\bisset\s*\(|\bempty\s*\(|array_key_exists|\bin_array\s*\(|wp_kses\w*\s*\(|esc_\w+\s*\(|rest_sanitize_\w+|wp_validate_\w+|is_email\s*\(|[!=]==?\s*['\"\d]|['\"\d]\s*[!=]==?|preg_match\s*\(|ctype_\w+\s*\(|filter_var\s*\([^)]*FILTER_VALIDATE")
+    SV = "[A60 · C6] Request superglobal used without sanitizing, in bundled vendor/framework PHP (reviewers read it too)"
+    # what may sit directly in front of the superglobal (after unslash wrappers) for that use to be sanitized/validated
+    wrap_ok = re.compile(r"(?:sanitize_\w+|absint|intval|floatval|boolval|wp_kses\w*|esc_\w+|rest_sanitize_\w+|wp_validate_\w+|is_email|"
+                         r"preg_match|ctype_\w+|in_array|array_key_exists|isset|empty|is_(?:string|array|numeric|scalar)|"
+                         r"filter_var|map_deep|array_map|count|sanitize_key)\s*\(\s*(?:[^()]*,\s*)?$|\(\s*(?:int|bool|float)\s*\)\s*$|[!=]==?\s*$")
+    after_ok = re.compile(r"^\s*\[[^\]]*\]\s*(?:\)\s*)*(?:[!=]==?|,\s*['\"](?:sanitize_\w+|absint|intval|esc_\w+)['\"])")
+    strip_c = lambda s: re.sub(r"//[^\n]*|#[^\n]*|/\*.*?\*/", "", s, flags=re.S)
+    vend_php = {p: t for p, t in texts.items() if p.endswith(".php") and p not in php
+                and not re.search(r"/vendor/(?:composer/|autoload\.php)", p.replace(root, ""))}
+    for label, files in ((S, php), (SV, vend_php)):
+        for p, t in files.items():
+            for m in re.finditer(r"\$_(GET|POST|REQUEST|COOKIE|SERVER|FILES)\s*\[", t):
+                if is_comment(t, m.start()):
+                    continue
+                stmt_start = max(t.rfind(";", 0, m.start()), t.rfind("{", 0, m.start()), t.rfind("}", 0, m.start())) + 1
+                before = strip_c(t[stmt_start:m.start()])
+                while True:  # peel nested unslash/trim wrappers: sanitize_text_field( wp_unslash( trim( $_X
+                    nb = re.sub(r"(?:wp_unslash|stripslashes(?:_deep)?|trim)\s*\(\s*$", "", before.rstrip())
+                    if nb == before:
+                        break
+                    before = nb
+                if wrap_ok.search(before) or after_ok.match(t[m.end() - 1:m.end() + 160]):
+                    continue
+                w, c = loc(t, m.start(), p, root)
+                R.add(label, f"{w}: {c}")
+
+    # A78 (Review Checklist: "unique prefix for everything the plugin defines in the public namespace") / precedent A3.
+    # Added 2026-12-21: generic shortcode names ([gallery_feed], [service]) slipped through; only PHP names were checked.
+    S = "[A78 · A3] Shortcode name without the plugin's prefix (legacy name: needs a back-compat comment or a prefixed alias)"
+    prefixes = {slug.replace("-", "_").lower(), slug.replace("-", "").lower()}
+    for t in php.values():
+        for m in re.finditer(r"\bdefine\s*\(\s*['\"]([A-Za-z][A-Za-z0-9]{3,})_", t):
+            prefixes.add(m.group(1).lower())
+        for m in re.finditer(r"^\s*(?:final\s+|abstract\s+)?class\s+([A-Za-z][A-Za-z0-9]{3,})_", t, re.M):
+            prefixes.add(m.group(1).lower())
+    consts = {}
+    for t in php.values():
+        for m in re.finditer(r"\bconst\s+(\w+)\s*=\s*['\"]([\w-]+)['\"]", t):
+            consts.setdefault(m.group(1), m.group(2))
     for p, t in php.items():
-        for m in re.finditer(r"\$_(GET|POST|REQUEST|COOKIE|SERVER|FILES)\s*\[", t):
+        for m in re.finditer(r"\badd_shortcode\s*\(\s*(?:['\"]([\w-]+)['\"]|[\w\\]+::(\w+)|self::(\w+)|static::(\w+))", t):
             if is_comment(t, m.start()):
                 continue
-            stmt = _statement(t, m.start())
-            if ok.search(stmt):
+            name = m.group(1) or consts.get(m.group(2) or m.group(3) or m.group(4) or "", "")
+            if not name:
                 continue
+            norm = name.lower().replace("-", "_")
+            if any(norm.startswith(px) or norm.replace("_", "").startswith(px) for px in prefixes if len(px) >= 4):
+                continue
+            ctx = t[max(0, m.start() - 400):m.start()]
+            note = "  (back-compat comment found nearby: precedent A3 applies)" if re.search(r"back-?compat|backward|legacy|kept|earlier versions|existing (?:posts|content)", ctx, re.I) else ""
             w, c = loc(t, m.start(), p, root)
-            R.add(S, f"{w}: {c}")
+            R.add(S, f"{w}: [{name}] (plugin prefixes seen: {', '.join(sorted(x for x in prefixes if len(x) >= 4))}){note}")
 
     # A24 + handbook Serviceware: "Connectivity to the service is not performed via an iframe in the dashboard";
     # Walkthrough: "Inserting an iframe with a help doc" is offloading.
