@@ -47,6 +47,19 @@ Verified 2026-12-10 in plugin-e 2.1.3. A later vendor revision than the plugin-d
 
 Also verified 2026-12-10 in plugin-a (working tree): same build, same verdicts.
 
+### Codestar 2.3.1, vendor revision 2 (plugin-g 1.2.0)
+
+Verified 2026-12-21 in plugin-g 1.2.0. A later revision of the vendor's build than plugin-e's: text domain replaced by the plugin's, `languages/` removed, ajax-chosen removed, options save reads only the form's own keys. Only fields border, button_set, color, number, select, spinner, switcher and text ship. No CDN or remote font left.
+
+| # | Finding | Where (vendor/codestar-framework/) | Verdict |
+|---|---|---|---|
+| CSF-8 | Still `$premium = true`, and this copy ships **no** `LICENSE.txt` (plugin-e's copy had one) | classes/setup.class.php:15 | A1 Confirm: add the GPLv2 LICENSE.txt and keep the readme line naming the Premium edition |
+| CSF-10 | Chosen 1.8.7 + Chosen Order 1.2.1 bundled; Chosen is deprecated upstream | assets/js/plugins.js:2721-4246, plugins.min.js:32; enqueued by classes/setup.class.php:606; wrapper assets/js/main.js:1907 | A51, Must fix (precedent C12). Remove when no field sets `'chosen' => true`; then the `csf-chosen` AJAX action can go too |
+| CSF-11 | Raw `$_POST` read under phpcs:ignore, sanitized per field later | classes/admin-options.class.php:221 (AJAX save), :227 (save); classes/metabox-options.class.php:322; functions/actions.php:160 (`csf-import`), :231 (`csf-chosen`) | A60 · A71, Must fix (precedent C10). Every path checks a capability first (admin-options :209, metabox :317, actions :37, :236), so not Critical. Fix: `map_deep( wp_unslash( … ), 'sanitize_text_field' )` / `json_decode( sanitize_text_field( wp_unslash( … ) ), true )` for plain-value fields |
+
+CSF-10 and CSF-11 are in the vendor's shared build, so expect them in every plugin that bundles it (plugin-a, plugin-d and plugin-e copies were not re-checked for them). Fix the shared build once.
+These lines were found only after running strict PHPCS on the vendor folder: pcp-run.sh now does that in step 2b (`phpcs-vendor.txt`).
+
 ## Freemius WordPress SDK 2.13.5
 
 Verified 2026-12-09 in plugin-a. Current release as of 2026-10-22 (github.com/Freemius/wordpress-sdk/releases).

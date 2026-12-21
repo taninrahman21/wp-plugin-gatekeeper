@@ -16,8 +16,10 @@ HTTP 520 from the author's domain, which here showed up as a 520 for the browser
 Usage:  python3 -I audit-kit/url-check.py <plugin-folder> [--all] [--out report.md]
 Read-only: never writes inside the plugin folder. Sends no plugin data, only GET requests.
 """
+import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -77,6 +79,22 @@ def fetch(url, ua):
         return f"ERR {type(e).__name__}", url
 
 
+def rest_route_methods(url):
+    """Methods a WordPress REST route accepts, read from its namespace index (GET /wp-json/<ns>/<ver>), or None."""
+    m = re.match(r"(https?://[^/]+/wp-json)/([^/?#]+/[^/?#]+)(/[^?#]*)?", url)
+    if not m:
+        return None
+    base, ns, path = m.group(1), m.group(2), (m.group(3) or "").rstrip("/")
+    try:
+        out = subprocess.run(["curl", "-s", "-m", "25", "-A", PLAIN_UA, f"{base}/{ns}"],
+                             capture_output=True, text=True, timeout=40).stdout
+        routes = json.loads(out).get("routes", {})
+    except Exception:
+        return None
+    r = routes.get(f"/{ns}{path}")
+    return r.get("methods") if isinstance(r, dict) else None
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if not args:
@@ -111,7 +129,15 @@ def main():
 
     def check(item):
         where, u = item
-        return where, u, fetch(u, BROWSER_UA), fetch(u, None)
+        b, c = fetch(u, BROWSER_UA), fetch(u, None)
+        # Added 2026-12-21 (plugin-f): a REST endpoint listed in External services is often POST-only, so a GET
+        # answers 404 rest_no_route although the service works. Read its namespace index instead (no POST sent).
+        if "/wp-json/" in u and 404 in (b[0], c[0]):
+            methods = rest_route_methods(u)
+            if methods:
+                tag = f"route ({'/'.join(methods)})"
+                return where, u, (tag, u), (tag, u)
+        return where, u, b, c
 
     with ThreadPoolExecutor(max_workers=6) as ex:
         results = list(ex.map(check, todo))
@@ -139,7 +165,9 @@ def main():
     fails = warns = 0
     for where, u, (bs, bu), (ps, _) in results:
         good = lambda x: isinstance(x, int) and 200 <= x < 400
-        if good(bs) and good(ps):
+        if isinstance(bs, str) and bs.startswith("route ("):
+            res = "PASS (REST route listed in its namespace index; it does not accept a plain GET)"
+        elif good(bs) and good(ps):
             res = "PASS"
         elif dom(u) in own:
             fails += 1

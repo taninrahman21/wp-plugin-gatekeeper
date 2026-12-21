@@ -9,8 +9,8 @@ It reports **only the issues WordPress.org would reject or close a plugin for**.
 | Tool | What it does |
 |---|---|
 | `scan.py` | Pattern scanner for known rejection reasons: trialware, tracking, remote code, prefixes, enqueueing, packaging, readme, and more |
-| `pcp-run.sh` | Runs the official **Plugin Check** (what WordPress.org runs on every submission and update), a strict PHPCS pass that ignores `phpcs:ignore` comments, and a runtime test that opens every admin page with `WP_DEBUG` on and logs every server-side remote request. It runs on a copy of your plugin in a local WordPress + SQLite sandbox. |
-| `url-check.py` | Opens the Plugin URI, Author URI, Donate link and every readme terms/privacy link, as a browser and as curl |
+| `pcp-run.sh` | Runs the official **Plugin Check** (what WordPress.org runs on every submission and update), a strict PHPCS pass that ignores `phpcs:ignore` comments, the same strict pass on bundled `vendor/` and framework code (which other passes skip, but reviewers read), and a runtime test that opens every admin page with `WP_DEBUG` on and logs every server-side remote request. It runs on a copy of your plugin in a local WordPress + SQLite sandbox. |
+| `url-check.py` | Opens the Plugin URI, Author URI, Donate link and every readme terms/privacy link, as a browser and as curl. A REST endpoint that only accepts POST is checked against its namespace index instead of failing as a 404 |
 | Rulebook | `blocking-rules.md` maps every enforced rule (A1–A99) to its official source. The full text of the guidelines, the Common issues page, the reviewer handbook and the Plugins Team posts is bundled, so audits don't need to fetch them. |
 
 The audit is read-only: it never changes your plugin's files.
@@ -30,6 +30,7 @@ Run these commands in your coding agent:
 /wp-plugin-gatekeeper:audit path/to/my-plugin
 /wp-plugin-gatekeeper:audit my-plugin.zip
 /wp-plugin-gatekeeper:audit path/to/my-plugin my-plugin-wporg-audit.md     # re-audit, updates the earlier report
+/wp-plugin-gatekeeper:audit path/to/svn/my-plugin/trunk                       # an SVN working copy: trunk is audited as "my-plugin"
 ```
 
 You can also just ask: "audit my-plugin for WordPress.org".
@@ -39,7 +40,7 @@ The report sorts findings into **Critical**, **Must fix** and **Confirm** (thing
 ## Requirements
 
 - `python3` for the scanner and URL check. These always run.
-- For Plugin Check and the runtime test: `php`, [`wp` (WP-CLI)](https://wp-cli.org/), `curl`, `rsync` and `unzip`. On macOS: `brew install php wp-cli`. The first run sets up a sandbox in `~/.cache/wporg-audit-kit/wp`, which needs network access once. Set `AUDIT_SANDBOX` to use a different location and `AUDIT_PORT` (default 8899) to use a different port.
+- For Plugin Check and the runtime test: `php`, [`wp` (WP-CLI)](https://wp-cli.org/), `curl`, `rsync` and `unzip`. On macOS: `brew install php wp-cli`. The first run sets up a sandbox in `~/.cache/wporg-audit-kit/wp`, which needs network access once. Set `AUDIT_SANDBOX` to use a different location and `AUDIT_PORT` (default 8899) to use a different port. Plugin Check takes the slug from the folder name; set `AUDIT_SLUG` when your folder is not named after the WordPress.org slug. Plugins left active in the sandbox by earlier audits are deactivated before each run.
 - Without these tools the audit still runs, and lists the Plugin Check as not run.
 
 ## Keeping the rules current

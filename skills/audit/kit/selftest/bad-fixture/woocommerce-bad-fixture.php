@@ -17,3 +17,9 @@ add_action( 'admin_head', function () { echo '<script>var x=1;</script>'; } ); /
 add_action( 'init', function () { file_put_contents( plugin_dir_path( __FILE__ ) . 'cache.json', '{}' ); } ); // A81
 add_action( 'admin_notices', function () { echo '<div class="notice">Rate us! <a href="https://wordpress.org/support/plugin/x/reviews/?filter=5">5 stars</a></div>'; } ); // A31 A98
 function bad_curl() { $h = curl_init( 'https://x.example' ); } // A68
+add_shortcode( 'gallery', 'bad_fixture_gallery' ); // A78: generic shortcode name, no back-compat note
+function bad_fixture_favs() {
+	if ( isset( $_POST['favs'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- cast through absint() below
+		$raw = json_decode( wp_unslash( $_POST['favs'] ), true ); // C6: decoded raw; isset() and the comment must not hide it
+	}
+}

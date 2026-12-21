@@ -70,7 +70,7 @@ Upselling is allowed by G5 ("Attempting to upsell … *is* acceptable"). A Pro f
 | ID | Rule | Official source | How to check |
 |---|---|---|---|
 | A50 | No bundled copy of a library that WordPress core already includes (jQuery, jQuery UI, React, Lodash, Moment, PHPMailer, SimplePie, PHPass and others). | G13. CI "Including Libraries Already In Core". | scan.py bundled libraries section. |
-| A51 | No unmaintained libraries. | CI "Libraries that are no longer maintained are not permitted." | Last release or repository archive status (for example Magnific Popup). |
+| A51 | No unmaintained libraries. | CI "Libraries that are no longer maintained are not permitted." | Repository archived, or its README/site says deprecated or no longer maintained (Magnific Popup, Chosen). Check libraries bundled *inside* frameworks too (Codestar's plugins.js ships Chosen, precedent C12). Old release dates alone are not enough. |
 | A52 | No out-of-date or beta library versions. | CI "Out of Date": "Please upgrade to the latest stable version"; CI "Using development versions". | Compare with library-versions.md. Reviewers ask for the upgrade during review. It is rarely a closure on its own, so it is never Critical. |
 
 ### Security and code
@@ -166,9 +166,10 @@ These rules come from sources the first version of this rulebook did not use. Th
 | Tool | Catches | Misses |
 |---|---|---|
 | `pcp-run.sh` → pcp.txt | Everything Plugin Check reports (A47, A49, A72–A77, A84–A85, A89–A90, A96–A98) | JS and compiled bundles; anything hidden by a `phpcs:ignore` comment; page-load behaviour |
-| `pcp-run.sh` → phpcs-strict.txt | Same PHP sniffs with suppression comments ignored, plus prefixes and i18n (A60–A62, A66, A70, A71, A78) | JS |
+| `pcp-run.sh` → phpcs-strict.txt | Same PHP sniffs with suppression comments ignored, plus prefixes and i18n (A60–A62, A66, A70, A71, A78) | JS; bundled `vendor/` and framework code; shortcode names |
+| `pcp-run.sh` → phpcs-vendor.txt | The same security sniffs on bundled vendor/framework PHP, which every other PHPCS pass skips (A60–A62, A71, A72; precedent C10). Added 2026-12-21 | Prefixes and i18n (third-party names are Part B) |
 | `pcp-run.sh` → runtime.txt | Server-side remote requests on page load or activation (A21, A28), PHP notices and fatals (A76) | Browser-side fetch |
-| `scan.py` | JS and build files: page-load fetch (A28), plugin install/activate (A34), iframes (A29), trackers (A37), shorteners (A36), runtime code loading, packaging, readme checks | Runtime behaviour |
+| `scan.py` | JS and build files: page-load fetch (A28), plugin install/activate (A34), iframes (A29), trackers (A37), shorteners (A36), runtime code loading, packaging, readme checks; every request superglobal used without a sanitizer around it, in own and vendor PHP (A60, C6, C10); unprefixed shortcode names (A78, C11); deprecated bundled libraries (A51, C12) | Runtime behaviour |
 | `url-check.py` | Header and readme service URLs that fail for an automated browser request (A42, A20, precedent C7) | — |
 
 ---
@@ -202,3 +203,7 @@ These rules come from sources the first version of this rulebook did not use. Th
 > **Note added 2026-12-12 (A49):** the "Plugin URI … not wordpress.org" part of A49 comes from the Plugin Handbook, Header Requirements: "This must be unique to your plugin. You cannot use a WordPress.org URL here." (https://developer.wordpress.org/plugins/plugin-basics/header-requirements/). Plugin Check does not test it; scan.py `[A49]` does. Author URI on profiles.wordpress.org is allowed. See precedents C8.
 
 > Note 2026-12-12 (A4, how to check, added after precedent C9): when the plugin ships no `src/` and links a public repository instead, build the linked tag and compare it with the shipped `build/` files. A link is not enough if the linked source does not produce the shipped code.
+
+> Note 2026-12-21 (A78, how to check): shortcode names are in the public namespace too. A generic one (`[gallery]`, a bare service name) is reported unless a code comment next to `add_shortcode()` says it is kept for back-compat (precedent A3); recommend a prefixed alias. See precedent C11.
+
+> Note 2026-12-21 (A60, A71): "sanitized later, field by field" does not excuse a raw read. Common issues: input "must be sanitized as soon as possible". See precedent C10.

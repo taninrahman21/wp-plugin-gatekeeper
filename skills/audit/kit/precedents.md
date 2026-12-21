@@ -117,3 +117,25 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 - **Rule:** A4 · G4: "provide public, maintained access to their source code and any build tools". The linked source must be the source of the code that ships; a tag behind the release does not meet it. Same test as A97 (Review Checklist: minified files only "if the original files are also provided").
 - **Test:** when `src/` is not shipped, clone the linked tags into a scratch folder, build, and `cmp` each `build/` file with the shipped one. Differences that come only from build paths or hashes are fine; new code or strings are a Must fix.
 - **Fix:** commit and push the source that built the release, and point the release tag (and the readme's tag/commit) at that commit; or rebuild the zip from the tag as published.
+
+### C10. Request value decoded or stored raw, then sanitized field by field later
+- **Confirmed:** 2026-12-21, re-audit of plugin-f 1.1.0, plugin-h 1.5.0 and the vendor's Codestar build in plugin-g 1.2.0 (with the plugin owner). The first pass had passed these lines because every field was sanitized afterwards.
+- **Pattern:** `$data = json_decode( wp_unslash( $_GET['data'] ), true ); // phpcs:ignore …InputNotSanitized -- each field is sanitized below`, or `$response[ $key ] = $_POST[ $key ];`, often behind `isset()` / `is_string()` in the same statement.
+- **Rule:** A60 · A71 · Common issues: input "must be sanitized as soon as possible" ("Sanitize early"). Reviewers read the line with the suppression comment ignored, and strict PHPCS flags it. Same family as C6, even though no exploit path exists.
+- **Severity:** Must fix (not Critical: the values are sanitized before use and the handler checks a capability).
+- **Applies to bundled framework code too:** reviewers read `vendor/`; pcp-run.sh step 2b (phpcs-vendor.txt) and scan.py's vendor C6 section list it.
+- **Fix:** sanitize at the read and drop the `phpcs:ignore`: `json_decode( sanitize_text_field( wp_unslash( $_POST['x'] ) ), true )` for JSON of plain values (IDs, tokens, numbers), `map_deep( wp_unslash( $_POST['x'] ), 'sanitize_text_field' )` for arrays of plain values; keep the per-field sanitizing after it. Fields that legitimately hold HTML need `wp_kses_post` per field instead.
+- **Scanner note:** scan.py used to pass such lines when the statement held `isset(` or when the phpcs:ignore comment's text named a sanitizer ("cast through absint() below"). Fixed 2026-12-21: each superglobal use is judged on its own, with comments stripped.
+
+### C11. Generic shortcode name with no back-compat note
+- **Confirmed:** 2026-12-21, plugin-g (a one-word shortcode named after the service, like `[service]`) and plugin-h (`[service_photos]`), with the plugin owner.
+- **Rule:** A78 · Review Checklist: "Use of a unique prefix for everything the plugin defines in the public namespace". Precedent A3 accepts an established name only when the code says it is kept for back-compat; neither did.
+- **Test:** scan.py `[A78 · A3] Shortcode name without the plugin's prefix`; it notes when a back-compat comment is near the call.
+- **Fix:** register a prefixed alias next to the old one (`add_shortcode( 'abcd_gallery', … )`), add the comment "kept: used in posts since 1.0, renaming would break them", and show the prefixed form in the admin and the readme. Never remove the old name.
+
+### C12. Deprecated library shipped inside a bundled framework
+- **Confirmed:** 2026-12-21, plugin-g 1.2.0: Codestar's `assets/js/plugins.js` ships Chosen 1.8.7, whose README opens "# Deprecated". The plugin never turns Chosen on, but the file is enqueued on every framework screen.
+- **Rule:** A51 · Common issues "Libraries: Not maintained": "We no longer accept using any library that is no longer supported or maintained by their developers."
+- **Test:** scan.py "Bundled libraries" prints `Chosen [deprecated upstream: A51 unless removed]`; library-versions.md lists the deprecated ones.
+- **Fix:** remove the library (and its add-ons) from the bundle when nothing uses it, and guard the framework's wrapper (`$.fn.csf_chosen`) so it returns early; otherwise replace it with a maintained one.
+

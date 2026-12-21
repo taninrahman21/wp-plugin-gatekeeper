@@ -9,6 +9,9 @@
 #                             and since 2025-10-27 WordPress.org runs it on every update.
 #   2. phpcs-strict.txt       Plugin Check's own PHPCS ruleset plus the security/prefix sniffs, run with
 #                             --ignore-annotations: a phpcs:ignore comment does not hide anything (precedent C6).
+#   2b. phpcs-vendor.txt      The same strict ruleset on bundled framework / vendor PHP (Codestar, Freemius,
+#                             vendor/*), security sniffs only. Step 2 and Plugin Check skip any path containing
+#                             "vendor", but reviewers read bundled code too (added 2026-12-21).
 #   3. runtime.txt            Activates the plugin with WP_DEBUG on, opens every admin page it adds and the
 #                             front page while logged in, and records PHP notices/errors, HTTP errors and EVERY
 #                             server-side remote request (blocked, logged with the page that made it) — the
@@ -20,6 +23,12 @@
 set -uo pipefail
 SRC="${1:?plugin folder}"; OUT="${2:?out dir}"; EXTRA_PREFIXES="${3:-}"
 SRC="$(cd "$SRC" && pwd)"; SLUG="$(basename "$SRC")"
+# Plugin Check takes the slug from the folder name. An SVN checkout's trunk/ or tags/<ver>/ folder would be
+# audited as slug "trunk" or "1.2.0" (dozens of false TextDomainMismatch errors): use the plugin's folder name.
+# AUDIT_SLUG overrides it (e.g. a folder not named after the WordPress.org slug). Added 2026-12-21.
+case "$SLUG" in trunk) SLUG="$(basename "$(dirname "$SRC")")";; esac
+case "$(basename "$(dirname "$SRC")")" in tags|branches) SLUG="$(basename "$(dirname "$(dirname "$SRC")")")";; esac
+SLUG="${AUDIT_SLUG:-$SLUG}"
 KIT="$(cd "$(dirname "$0")" && pwd)"
 W="${AUDIT_SANDBOX:-$HOME/.cache/wporg-audit-kit/wp}"
 PORT="${AUDIT_PORT:-8899}"
@@ -57,7 +66,12 @@ wpc option update siteurl "http://localhost:$PORT" --path="$W" --quiet 2>/dev/nu
 
 # ---------- copy the plugin (read-only on the source) ----------
 DEST="$W/wp-content/plugins/$SLUG"
-rm -rf "$DEST"; rsync -a "$SRC/" "$DEST/"
+rm -rf "$DEST"; rsync -a --exclude .svn "$SRC/" "$DEST/"
+# Plugins left active by earlier audits load their own copies of shared libraries (a Codestar CSF class) and can hide
+# a fatal error or change Plugin Check's result: keep only Plugin Check and SQLite active. Added 2026-12-21.
+for P in $(wpq plugin list --status=active --field=name 2>/dev/null); do
+  case "$P" in plugin-check|sqlite-database-integration) ;; *) wpq plugin deactivate "$P" --quiet >/dev/null 2>&1 && echo "Deactivated leftover sandbox plugin: $P";; esac
+done
 WPV="$(wpc core version --path="$W" 2>/dev/null | tail -1)"; PCPV="$(wpc plugin get plugin-check --field=version --path="$W" 2>/dev/null | tail -1)"
 echo "WordPress $WPV · Plugin Check $PCPV · plugin $SLUG"
 
@@ -92,6 +106,13 @@ rm -f "$OUT/pcp.raw"
 PCP="$W/wp-content/plugins/plugin-check"
 PFX="$(echo "$SLUG" | tr '-' '_'),$(echo "$SLUG" | tr -d '_-')"
 [ -n "$EXTRA_PREFIXES" ] && PFX="$PFX,$EXTRA_PREFIXES"
+# The plugin's own prefixes (4+ characters, used at least twice in define() / class / function names outside vendor),
+# so PrefixAllGlobals reports names that lack them instead of every name not built from the slug. Added 2026-12-21.
+AUTO="$(grep -rhoE --include='*.php' --exclude-dir=vendor --exclude-dir=node_modules \
+  "define\([[:space:]]*['\"][A-Za-z][A-Za-z0-9]{3,}_|^[[:space:]]*(final |abstract )?class[[:space:]]+[A-Za-z][A-Za-z0-9]{3,}_|^[[:space:]]*function[[:space:]]+[a-z][a-z0-9]{3,}_" "$SRC" 2>/dev/null \
+  | sed -E "s/.*(define\([[:space:]]*['\"]|class[[:space:]]+|function[[:space:]]+)//; s/_\$//" | tr 'A-Z' 'a-z' \
+  | sort | uniq -c | awk '$1>=2{print $2}' | head -5 | paste -sd, -)"
+[ -n "$AUTO" ] && PFX="$PFX,$AUTO"
 TD="$(sed -n 's/^[[:space:]*#@]*Text Domain:[[:space:]]*//p' "$SRC"/*.php 2>/dev/null | head -1 | tr -d '\r ')"; TD="${TD:-$SLUG}"
 RS="$(mktemp -t strict).xml"
 sed "s#__PCP__#$PCP#g" "$KIT/strict-phpcs.xml" > "$RS"
@@ -102,6 +123,26 @@ php -d error_reporting='E_ALL&~E_DEPRECATED' -d memory_limit=1G "$PCP/vendor/bin
   | grep -v Deprecated | sed "s#$DEST/##" > "$OUT/phpcs-strict.txt"
 rm -f "$RS"
 echo "Strict PHPCS (prefixes: $PFX): $(grep -c ' error - ' "$OUT/phpcs-strict.txt") errors, $(grep -c ' warning - ' "$OUT/phpcs-strict.txt") warnings -> $OUT/phpcs-strict.txt"
+
+# ---------- 2b. strict PHPCS on bundled framework / vendor PHP (security sniffs only) ----------
+# The rulesets skip any path containing "vendor", so the files are copied to a path without it (vendor -> vnd).
+FW="$(cd "$(mktemp -d)" && pwd -P)"
+(cd "$DEST" && find . -name '*.php' \( -path '*/vendor/*' -o -path '*/codestar-framework/*' -o -path '*/freemius/*' \) \
+   -not -path './vendor/composer/*' -not -path './vendor/autoload.php' -not -path '*/node_modules/*' 2>/dev/null) | while IFS= read -r f; do
+  T="$FW/$(echo "${f#./}" | sed -E 's#(^|/)vendor/#\1vnd/#g')"; mkdir -p "$(dirname "$T")"; cp "$DEST/$f" "$T"
+done
+if [ -n "$(ls -A "$FW" 2>/dev/null)" ]; then
+  RS="$(mktemp -t strictv).xml"; sed "s#__PCP__#$PCP#g" "$KIT/strict-phpcs.xml" > "$RS"
+  php -d error_reporting='E_ALL&~E_DEPRECATED' -d memory_limit=1G "$PCP/vendor/bin/phpcs" --standard="$RS" \
+    --runtime-set minimum_wp_version 6.0 --ignore-annotations --extensions=php --report=emacs -q "$FW" 2>/dev/null \
+    | grep -v Deprecated | grep -E '\(WordPress\.(Security|DB)|\(PluginCheck\.(Security|CodeAnalysis)|\(Generic\.PHP\.(ForbiddenFunctions|BacktickOperator)|\(Squiz\.PHP\.(Eval|DiscouragedFunctions)' \
+    | sed -E "s#$FW/##; s#(^|/)vnd/#\1vendor/#g" > "$OUT/phpcs-vendor.txt"
+  rm -f "$RS"
+  echo "Strict PHPCS on bundled vendor/framework PHP (security only): $(grep -c ' - ' "$OUT/phpcs-vendor.txt") lines -> $OUT/phpcs-vendor.txt"
+else
+  echo "No bundled vendor/framework PHP." > "$OUT/phpcs-vendor.txt"
+fi
+rm -rf "$FW"
 
 # ---------- 3. runtime: WP_DEBUG + remote-request log ----------
 MU="$W/wp-content/mu-plugins"; mkdir -p "$MU"
