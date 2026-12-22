@@ -556,7 +556,7 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
                 stmt_start = max(t.rfind(";", 0, m.start()), t.rfind("{", 0, m.start()), t.rfind("}", 0, m.start())) + 1
                 before = strip_c(t[stmt_start:m.start()])
                 while True:  # peel nested unslash/trim wrappers: sanitize_text_field( wp_unslash( trim( $_X
-                    nb = re.sub(r"(?:wp_unslash|stripslashes(?:_deep)?|trim)\s*\(\s*$", "", before.rstrip())
+                    nb = re.sub(r"(?:(?:wp_unslash|stripslashes(?:_deep)?|trim)\s*\(|\(\s*array\s*\))\s*$", "", before.rstrip())  # also an (array) cast (2026-12-22)
                     if nb == before:
                         break
                     before = nb
