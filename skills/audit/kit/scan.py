@@ -593,6 +593,11 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
             ls = t.rfind("\n", 0, t.rfind("\n", 0, m.start()))
             le = t.find("\n", t.find("\n", m.end()) + 1)
             ctx = t[max(0, ls):m.start()] + t[m.end():le if le >= 0 else len(t)]
+            # A comment further up (up to 400 characters) also counts when it names the shortcode itself
+            # ("The shortcode name below is kept for the same reason"; seen 2026-12-22).
+            far = " ".join(re.findall(r"//[^\n]*|/\*.*?\*/", t[max(0, m.start() - 400):m.start()], re.S))
+            if re.search(r"shortcode", far, re.I):
+                ctx += far
             note = "  (back-compat comment found nearby: precedent A3 applies)" if re.search(r"back-?compat|backward|legacy|kept|earlier versions|existing (?:posts|content)", ctx, re.I) else ""
             w, c = loc(t, m.start(), p, root)
             R.add(S, f"{w}: [{name}] (plugin prefixes seen: {', '.join(sorted(x for x in prefixes if len(x) >= 4))}){note}")
