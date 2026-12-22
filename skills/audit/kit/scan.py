@@ -159,6 +159,12 @@ def main():
     root = os.path.abspath(sys.argv[1])
     out_path = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
     slug = os.path.basename(root.rstrip("/"))
+    # An SVN working copy: trunk/ -> the plugin folder above it; tags/<v>/ or branches/<b>/ -> two levels up.
+    if slug == "trunk":
+        slug = os.path.basename(os.path.dirname(root.rstrip("/")))
+    elif os.path.basename(os.path.dirname(root.rstrip("/"))) in ("tags", "branches"):
+        slug = os.path.basename(os.path.dirname(os.path.dirname(root.rstrip("/"))))
+    slug = os.environ.get("AUDIT_SLUG", slug)
     R = Report()
 
     files = [p for p in walk(root) if os.path.splitext(p)[1].lower() in TEXT_EXT]
@@ -348,6 +354,9 @@ def main():
         ("Codestar premium flag", r"public static \$premium\s*=\s*(true|false)"),
         # Added 2026-12-21: deprecated upstream ("# Deprecated" README, last release 2018-06-29): A51. Ships inside Codestar's plugins.js.
         ("Chosen [deprecated upstream: A51 unless removed]", r"Chosen,? v?([\d.]+),? a Select Box Enhancer|Chosen v([\d.]+)"),
+        # Added 2026-12-22: both ship as banner-commented browser builds and were missed (advanced-post-block 2.7.0).
+        ("react-responsive-masonry", r"react-responsive-masonry v([\d.]+)"),
+        ("jQuery Easy Ticker", r"jQuery Easy Ticker v([\d.]+)"),
         ("Freemius SDK", r"\$this_sdk_version\s*=\s*['\"]([\d.]+)"),
         ("DearFlip/DearViewer", r"version:\s*['\"]([\d.]+)['\"],\s*\n?\s*autoDetectLocation"),
     ]
@@ -529,6 +538,13 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
     strip_c = lambda s: re.sub(r"//[^\n]*|#[^\n]*|/\*.*?\*/", "", s, flags=re.S)
     vend_php = {p: t for p, t in texts.items() if p.endswith(".php") and p not in php
                 and not re.search(r"/vendor/(?:composer/|autoload\.php)", p.replace(root, ""))}
+    # Libraries the review team's own ruleset (Plugin Check phpcs-rulesets/plugin-review.xml) skips by name:
+    # reviewers do not ask authors to patch these SDKs, so their hits are counted, not listed (vendor-findings.md FS-3).
+    review_skip = re.compile(r"/(?:freemius|tgm-plugin-activation|dompdf|cmb2|redux-framework|cherry-framework|titan-framework|guzzlehttp)/")
+    skipped = sorted({review_skip.search(p.replace(root, "")).group(0).strip("/") for p in vend_php if review_skip.search(p.replace(root, ""))})
+    vend_php = {p: t for p, t in vend_php.items() if not review_skip.search(p.replace(root, ""))}
+    if skipped:
+        R.add(SV, f"(not listed: {', '.join(skipped)}, which the review team's plugin-review.xml ruleset excludes by name)")
     for label, files in ((S, php), (SV, vend_php)):
         for p, t in files.items():
             for m in re.finditer(r"\$_(GET|POST|REQUEST|COOKIE|SERVER|FILES)\s*\[", t):

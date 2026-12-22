@@ -156,7 +156,12 @@ def main():
         for _w, u in todo:
             if dom(u).split(".")[0] == author:
                 own.add(dom(u))
-    lines = [f"# URL check: {os.path.basename(root)}", "",
+    name = os.path.basename(root.rstrip("/"))
+    if name == "trunk":  # SVN working copy: name the plugin folder above it
+        name = os.path.basename(os.path.dirname(root.rstrip("/")))
+    elif os.path.basename(os.path.dirname(root.rstrip("/"))) in ("tags", "branches"):
+        name = os.path.basename(os.path.dirname(os.path.dirname(root.rstrip("/"))))
+    lines = [f"# URL check: {os.environ.get('AUDIT_SLUG', name)}", "",
              "Each URL is fetched with curl twice: with a browser User-Agent and with curl's own. WordPress.org's checker",
              "reported HTTP 520 for URLs that failed the browser-UA request here (plugin-c, 2026-12-12, precedent C7).",
              "FAIL = the author's own domain (Plugin URI / Author URI domain) fails either request: Must fix (A42, A20).",

@@ -76,3 +76,4 @@ Passed (no need to re-check for this version):
 - Activation redirect skips bulk activation (`class-freemius.php:6876-6880`, `activate-multi`).
 - Loaded through its own version loader (`start.php`), so two plugins with different SDK versions do not collide.
 - Licence GPL-3.0 (LICENSE.txt).
+- Raw `$_SERVER` / `$_REQUEST` reads across the SDK: not reported. The review team's own Plugin Check ruleset (`phpcs-rulesets/plugin-review.xml`) excludes `*/freemius/*` by name, as it does tgm-plugin-activation, dompdf, cmb2, redux-framework, cherry-framework, titan-framework and guzzlehttp. scan.py counts these instead of listing them (added 2026-12-22, advanced-post-block 2.7.0).
