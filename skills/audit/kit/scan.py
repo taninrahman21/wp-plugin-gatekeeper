@@ -356,6 +356,9 @@ def main():
         ("Chosen [deprecated upstream: A51 unless removed]", r"Chosen,? v?([\d.]+),? a Select Box Enhancer|Chosen v([\d.]+)"),
         # Added 2026-12-22: both ship as banner-commented browser builds and were missed (advanced-post-block 2.7.0).
         ("react-responsive-masonry", r"react-responsive-masonry v([\d.]+)"),
+        # Added 2026-12-22: banner-less copies (Codestar's plugins.js strips Chosen's header) and compiled-in React Router.
+        ("Chosen, banner removed [deprecated upstream: A51 unless removed]", r"AbstractChosen\.default_(multiple)_text"),
+        ("React Router (compiled)", r"__reactRouterVersion\s*=\s*['\"]([\d.]+)"),
         ("jQuery Easy Ticker", r"jQuery Easy Ticker v([\d.]+)"),
         ("Freemius SDK", r"\$this_sdk_version\s*=\s*['\"]([\d.]+)"),
         ("DearFlip/DearViewer", r"version:\s*['\"]([\d.]+)['\"],\s*\n?\s*autoDetectLocation"),
@@ -585,7 +588,11 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
             norm = name.lower().replace("-", "_")
             if any(norm.startswith(px) or norm.replace("_", "").startswith(px) for px in prefixes if len(px) >= 4):
                 continue
-            ctx = t[max(0, m.start() - 400):m.start()]
+            # the note may sit just above the call or on the next lines (seen 2026-12-22)
+            # (only the line above, the call's own line and the line below, so a neighbour's note is not borrowed).
+            ls = t.rfind("\n", 0, t.rfind("\n", 0, m.start()))
+            le = t.find("\n", t.find("\n", m.end()) + 1)
+            ctx = t[max(0, ls):m.start()] + t[m.end():le if le >= 0 else len(t)]
             note = "  (back-compat comment found nearby: precedent A3 applies)" if re.search(r"back-?compat|backward|legacy|kept|earlier versions|existing (?:posts|content)", ctx, re.I) else ""
             w, c = loc(t, m.start(), p, root)
             R.add(S, f"{w}: [{name}] (plugin prefixes seen: {', '.join(sorted(x for x in prefixes if len(x) >= 4))}){note}")
