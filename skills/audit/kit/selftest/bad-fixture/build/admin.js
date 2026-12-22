@@ -6,3 +6,7 @@ gtag('config','G-XXXX');
 const s2=document.createElement('script');s2.src='https://cdn.vendor.example/x.js';
 const key="sk-proj-AAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 jQuery.trim(" a ");
+var idle=window.requestIdleCallback||function(f){return setTimeout(f,1200)};idle(function(){load(true)});
+function preloadThumbs(list){list.forEach(function(tpl){var img=new Image();img.decoding="async";img.src=tpl.thumb;});}
+wrap.addEventListener("mouseover",function(e){fetch(`https://templates.vendor.example/pdf/${e.target.dataset.id}`,{credentials:"omit",referrerPolicy:"no-referrer"});});
+var l=document.createElement("link");l.rel="prefetch";l.href="https://cdn.vendor.example/next.css";document.head.appendChild(l);

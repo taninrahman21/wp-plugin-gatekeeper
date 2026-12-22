@@ -61,6 +61,14 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 - **Why:** they load no remote or user-controlled code. scan.py now skips them.
 - **Still an issue if:** the chunk loader's public path points to a remote host (then A22).
 
+### A11. Pricing / Feature Comparison tab that fetches plans after the admin opens it
+- **Decided:** 2026-12-19, plugin-a 2.7.3, with the plugin owner. Narrows C4.
+- **Pattern:** the vendor's shared admin dashboard. The landing route is Welcome, which makes no call. Only when the admin opens the Pricing or Feature Comparison tab does the browser call `fetch('https://api.vendor.example/wp-json/vendor/v1/products/<id>', {credentials:"omit", referrerPolicy:"no-referrer"})`. Only the product ID is sent. The readme's External services entry says when the call happens and what it sends.
+- **Why:** WordPress.org reopened two of the vendor's plugins with this exact code after a full review: plugin-i 2.2.6 (SVN tags/2.2.6, build/admin-dashboard.js) and plugin-j 1.8.2 (SVN tags/1.8.2, build/admin/dashboard.js), checked 2026-12-12. Opening the tab is the admin's own choice (G7 "explicit … consent"), and the readme states the circumstances (CI "Undocumented use of a 3rd Party").
+- **Still C4 if:** the call runs on the landing route or on a page the admin did not choose; it loads sale or promo data (a Deal page, a campaign banner, `utm_` links); or the readme does not say when it happens.
+- **Not a condition:** `credentials:"omit"` and `referrerPolicy:"no-referrer"`. Both passed plugins had them and the rejected plugin-c 2.2.0 did not, but no official source mentions Referer headers or cookies, and the plugin-c review email named only "explicit opt-in" and "the requester's IP address", which these options do not hide. scan.py prints them as information. Missing options alone are not a finding; mention them to the owner as hardening, outside the report.
+- **Evidence for the C4 difference:** plugin-c 2.2.0 also had a Black Friday Deal page and campaign banner fed by the same API, and no readme entry for the API.
+
 ## Confirmed issues: report without re-arguing
 
 ### C1. Complete Pro code in the free plugin behind a hardcoded flag
@@ -82,7 +90,7 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 ### C4. Admin page that calls your own server when opened, even if documented
 - **Confirmed:** 2026-12-12, plugin-c 2.2.0 (WordPress.org review). Pricing, Feature Comparison and Deal pages `fetch('https://api.vendor.example/wp-json/vendor/v1/products/…')` on open (build/admin-dashboard.js:2 col31506, col88298, col96952).
 - **Rule:** A21 · guidelines 7 & 9. Reviewer: "The readme says the pricing and deal pages contact the vendor API when opened, without describing an explicit opt-in. The connection exposes the requester's IP address." Documenting it (A20) is not enough: pricing/upsell data is not a service the user set up.
-- **Test:** any remote call to the vendor's own server (or a third party) that runs on page load, not on an explicit click, and is not the feature the user configured. Severity Critical.
+- **Test:** any remote call to the vendor's own server (or a third party) that runs on page load, not on an explicit click, and is not the feature the user configured.. Severity Critical. A pricing tab that meets every condition of precedent A11 is not C4.
 - **Fix:** ship prices/features as static data in the build, or load them only after a button ("Load current prices from vendor.example") the admin clicks, documented in the readme.
 
 ### C5. One-click "Install & Activate" of other plugins

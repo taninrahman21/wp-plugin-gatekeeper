@@ -485,6 +485,19 @@ TRADEMARK_STARTS = ['adobe', 'adsense', 'advanced-custom-fields', 'adwords', 'ak
     'youtube', 'you-tube']  # Plugin Check 2.2.0 Trademarks_Check::TRADEMARK_SLUGS (wp-/wc- only warn there)
 
 
+HOVER_RE = r"addEventListener\(\s*['\"](?:mouseover|mouseenter|pointerenter|pointerover|focusin)['\"]|\bon(?:MouseEnter|MouseOver|PointerEnter|Focus)\s*:|\.(?:on|hover)\(\s*['\"](?:mouseover|mouseenter)['\"]"
+
+
+def _fetch_opts(t, end):
+    """Information for precedent A11, never a finding on its own: fetch options in the call's next ~300 chars."""
+    seg = t[end:end + 300]
+    if not re.match(r"[^)]*?,\s*\{", seg[:120]):
+        return "  [fetch options: none]"
+    cred = bool(re.search(r"credentials\s*:\s*['\"]omit['\"]", seg))
+    ref = bool(re.search(r"referrerPolicy\s*:\s*['\"]no-referrer['\"]", seg))
+    return f"  [fetch options: credentials omit {'yes' if cred else 'no'}, no-referrer {'yes' if ref else 'no'} (info only, precedent A11)]"
+
+
 def _host_of(url):
     m = re.match(r"(?:https?:)?//([a-z0-9.-]+)", url, re.I)
     return m.group(1).lower() if m else ""
@@ -513,9 +526,12 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
             before = t[max(0, m.start() - 600):m.start()]
             onload = bool(re.search(r"useEffect\)?\s*\(|useLayoutEffect\)?\s*\(|componentDidMount|DOMContentLoaded|\$\(\s*(?:document|function)|jQuery\(\s*(?:document|function)|window\.onload|addEventListener\(\s*['\"]load", before))
             onclick = bool(re.search(r"onClick|addEventListener\(\s*['\"]click|\.on\(\s*['\"]click|\.click\(|onSubmit", before[-250:]))
-            tag = "ON LOAD" if onload and not onclick else ("on click" if onclick else "trigger unknown")
+            onhover = bool(re.search(HOVER_RE, before[-250:]))
+            onidle = "requestIdleCallback" in before[-250:]
+            tag = ("ON IDLE" if onidle else "ON HOVER" if onhover and not onclick
+                   else "ON LOAD" if onload and not onclick else ("on click" if onclick else "trigger unknown"))
             w, c = loc(t, m.start(), p, root)
-            R.add(S, f"{tag} · {host} · {w}: {c}")
+            R.add(S, f"{tag} · {host} · {w}: {c}{_fetch_opts(t, m.end())}")
     S = "[A21 · A28 · C4] PHP remote call that runs on a load hook (init, admin_init, admin_menu, plugins_loaded, wp_loaded, current_screen, activation)"
     for p, t in php.items():
         for m in re.finditer(r"wp_(?:safe_)?remote_(?:get|post|request|head)\s*\(|download_url\s*\(|file_get_contents\s*\(\s*['\"]https?:", t):
@@ -525,6 +541,36 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
             hooks = re.findall(r"add_action\(\s*['\"](init|admin_init|admin_menu|plugins_loaded|wp_loaded|current_screen|admin_enqueue_scripts|wp_dashboard_setup)['\"]", t)
             act = "register_activation_hook" in t
             R.add(S, f"{w}: {c}  [file hooks: {', '.join(sorted(set(hooks))) or 'none'}{'; activation hook in file' if act else ''}]")
+
+    # A39 / A20 / A21: speculative loading. Remote images, files or data fetched before the user opens the
+    # feature (page idle, hover or focus, Image() preloads, link prefetch). URLs often come from data, so the
+    # host is not always visible here: read what is loaded and compare the trigger with the readme's "when".
+    S = "[A39 · A20 · A21] Speculative loading (idle / hover / Image preload / prefetch): check what it loads and that the readme's 'when' matches"
+    spec = [
+        ("idle", re.compile(r"\brequestIdleCallback\b")),
+        ("hover/focus", re.compile(HOVER_RE)),
+        ("Image preload", re.compile(r"\bnew\s+Image\s*(?:\(\s*\))?[^;]{0,200}?\.src\s*=|\bnew\s+Image\s*\(\s*\)\s*;?\s*[\w$.]+\.(?:decoding|src)\b")),
+        ("prefetch/preload link", re.compile(r"\brel\s*[=:]\s*['\"](?:prefetch|preload|prerender|preconnect)['\"]|\.rel\s*=\s*['\"](?:prefetch|preload|prerender|preconnect)['\"]")),
+    ]
+    netty = re.compile(r"\bfetch\s*\(|XMLHttpRequest|\$\.(?:ajax|get|post|getJSON)\s*\(|jQuery\.(?:ajax|get|post|getJSON)\s*\(|\bapiFetch\b|admin-ajax|\bnew\s+Image\b|\.src\s*=")
+    warmy = re.compile(r"\b(?:warm|prefetch|preload|prewarm)\w*\s*\(", re.I)
+    remote_url = re.compile(r"[`'\"]((?:https?:)?//[a-z0-9.-]+\.[a-z]{2,}[^`'\"\s]*)", re.I)
+    for p, t in own_js.items():
+        if p.endswith(".map") or not netty.search(t):
+            continue  # nothing in this file can load anything
+        for kind, rx in spec:
+            hits = [m for m in rx.finditer(t) if not is_comment(t, m.start())]
+            if kind == "hover/focus":  # only hover handlers that start a load, or call a warm/prefetch/preload helper, close by
+                hits = [m for m in hits if netty.search(t[m.start():m.start() + 400])
+                        or warmy.search(t[max(0, m.start() - 400):m.start() + 400])]
+            if kind == "prefetch/preload link":  # bundlers and routers prefetch their own local chunks: only remote URLs count
+                hits = [m for m in hits if any(_host_of(u) and not any(_host_of(u).endswith(h) for h in OK_HOSTS)
+                                               for u in remote_url.findall(t[max(0, m.start() - 300):m.start() + 300]))]
+            if not hits:
+                continue
+            w, c = loc(t, hits[0].start(), p, root)
+            more = f" (+{len(hits) - 1} more in this file)" if len(hits) > 1 else ""
+            R.add(S, f"{kind} · {w}: {c}{more}")
 
     # A32 / A23 / precedent C5: installing, activating or deactivating other plugins.
     S = "[A32 · A34 · C5] Installs / activates / deactivates plugins (only core screens may do it; deactivating ITSELF is allowed)"

@@ -31,3 +31,13 @@ PHP: remote read without HTTP API
 json_decode( wp_unslash( $_POST['favs'] )
 [A60 · C6] Request superglobal used without sanitizing, in bundled vendor/framework PHP
 Chosen [deprecated upstream: A51
+# A39 speculative loading (added 2026-12-22) and fetch-options info for precedent A11
+[A39 · A20 · A21] Speculative loading
+idle · build/admin.js
+hover/focus · build/admin.js
+Image preload · build/admin.js
+ON HOVER · templates.vendor.example
+credentials omit yes, no-referrer yes
+ON LOAD · api.vendor.example
+[fetch options: none]
+prefetch/preload link · build/admin.js
