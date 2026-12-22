@@ -211,6 +211,17 @@ def main():
         for p, t in own.items():
             for m in re.finditer(r"(?<![\d.])(\d+\.\d+\.\d+)(?![\d.])", t):
                 v = m.group(1)
+                # Skip numbers that are not versions: a part with a leading zero (1.09.333), or SVG path data
+                # (icon builds such as bpl-icons-*.js hold thousands of "1.9.5"-like coordinates).
+                if any(len(x) > 1 and x.startswith("0") for x in v.split(".")):
+                    continue
+                ls, le = t.rfind("\n", 0, m.start()) + 1, t.find("\n", m.end())
+                line = t[max(ls, m.start() - 3000):(le if le != -1 else len(t))][:6000]
+                if re.search(r"<path\b|<svg\b|\sd=\\?['\"]M", line):
+                    continue
+                around = t[max(0, m.start() - 40):m.end() + 40]
+                if re.fullmatch(r"[\d\s.,+\-A-Za-z]*", around) and len(re.findall(r"\d*\.\d+", around)) >= 6:
+                    continue  # a run of coordinates
                 if ver_tuple(v) > ver_tuple(version) and ver_tuple(v)[:2] == ver_tuple(version)[:2]:
                     w, c = loc(t, m.start(), p, root)
                     newer.add(f"{w} mentions {v} > Version {version}: {c}")
@@ -360,15 +371,25 @@ def main():
         ("Chosen, banner removed [deprecated upstream: A51 unless removed]", r"AbstractChosen\.default_(multiple)_text"),
         ("React Router (compiled)", r"__reactRouterVersion\s*=\s*['\"]([\d.]+)"),
         ("jQuery Easy Ticker", r"jQuery Easy Ticker v([\d.]+)"),
+        # Added 2026-12-22 (panorama 1.9.2): 360 viewers and players that were only found by hand.
+        ("Panolens.js [archived upstream: A51]", r"PANOLENS\s*=|REVISION\s*=\s*['\"]\d+['\"][^;]{0,40}panolens|panolens\.js"),
+        ("Pannellum", r"Pannellum</a> ([\d.]+)|Pannellum ([\d.]+)"),
+        ("Video.js", r"Video\.js ([\d.]+) <http"),
+        ("videojs-vr", r"@name videojs-vr @version ([\d.]+)"),
+        ("DOMPurify (compiled)", r"\.version\s*=\s*['\"]([\d.]+)['\"],\s*\w+\.removed\s*=\s*\[\]|DOMPurify ([\d.]+)"),
+        ("Tippy.js [archived upstream: A51]", r"tippy\.js v?([\d.]+)|data-tippy-root|tippy-box"),
+        ("Font Awesome", r"Font Awesome Free ([\d.]+)"),
         ("Freemius SDK", r"\$this_sdk_version\s*=\s*['\"]([\d.]+)"),
         ("DearFlip/DearViewer", r"version:\s*['\"]([\d.]+)['\"],\s*\n?\s*autoDetectLocation"),
     ]
     S = "Bundled libraries (compare with library-versions.md; vendor results in vendor-findings.md)"
     seen = set()
     for p, t in texts.items():
-        if not (p.endswith(".js") or p.endswith(".php")):
+        if not p.endswith((".js", ".php", ".css")):
             continue
         for name, pat in LIBS:
+            if p.endswith(".css") and not name.startswith("Font Awesome"):
+                continue
             m = re.search(pat, t)
             if m:
                 v = next((g for g in m.groups() if g), "present") if m.groups() else "present"

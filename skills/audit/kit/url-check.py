@@ -48,9 +48,10 @@ def find_main(root):
 
 def section(readme, names):
     out = []
-    for m in re.finditer(r"^==\s*(.+?)\s*==\s*$", readme, re.M):
+    # Any heading level: "= External Services =" inside Description is common (panorama 1.9.2 was missed).
+    for m in re.finditer(r"^=+\s*(.+?)\s*=+\s*$", readme, re.M):
         if any(n.lower() in m.group(1).lower() for n in names):
-            end = re.search(r"^==\s*[^=].*?==\s*$", readme[m.end():], re.M)
+            end = re.search(r"^=+\s*[^=].*?=+\s*$", readme[m.end():], re.M)
             out.append(readme[m.end(): m.end() + (end.start() if end else len(readme))])
     return "\n".join(out)
 
