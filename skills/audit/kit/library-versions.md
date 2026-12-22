@@ -44,7 +44,7 @@ Compare `scan.py`'s "Bundled libraries" section with this table instead of looki
 | WordPress (for Tested up to) | 7.2 (released 2026-12-08) | 2026-12-21 | https://api.wordpress.org/core/version-check/1.7/ | always re-check live: changes often |
 | Plugin Check (wordpress.org/plugins/plugin-check) | 2.2.0 (GitHub HEAD 2026-12-10) | 2026-12-12 | https://github.com/WordPress/plugin-check | the tool WordPress.org runs; pcp-run.sh updates it daily. Readme `Tested up to` below the current WordPress major is a Plugin Check ERROR (A47) |
 
-Deprecated or unmaintained (A51): Chosen (see above), Magnific Popup, Panolens.js (pchen66/panolens.js archived 2023-06; ships with three.js r117), Tippy.js and @tippyjs/react (atomiks repos archived 2024-05; successor Floating UI). A library counts as unmaintained when its repository is archived or its README/site says it is deprecated or no longer maintained; old release dates alone are not enough.
+Deprecated or unmaintained (A51): Chosen (see above), Magnific Popup, Panolens.js (pchen66/panolens.js archived, last push 2023-06-02; ships with three.js r117), Tippy.js and @tippyjs/react (atomiks repos archived, last push 2024-05; successor Floating UI). GitHub's API gives `archived: true` and the last push, not the archive date: quote it that way. A library counts as unmaintained when its repository is archived or its README/site says it is deprecated or no longer maintained; old release dates alone are not enough.
 
 Known non-GPL libraries that must never be bundled: GSAP/GreenSock (its own licence, not GPL), Fancybox 4 and 5, Highcharts, Font Awesome Pro.
 Image licences: CC BY 4.0 and CC0 are GPL-compatible (gnu.org license list, checked 2026-12-10); CC BY 3.0 is not listed there, so treat it as A1 Confirm.

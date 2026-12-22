@@ -49,9 +49,13 @@ def find_main(root):
 def section(readme, names):
     out = []
     # Any heading level: "= External Services =" inside Description is common (panorama 1.9.2 was missed).
-    for m in re.finditer(r"^=+\s*(.+?)\s*=+\s*$", readme, re.M):
-        if any(n.lower() in m.group(1).lower() for n in names):
-            end = re.search(r"^=+\s*[^=].*?=+\s*$", readme[m.end():], re.M)
+    # The section runs to the next heading of the same or a higher level, so "= Service =" sub-headings
+    # under "== External services ==" stay inside it.
+    for m in re.finditer(r"^(=+)\s*([^=].*?)\s*=+\s*$", readme, re.M):
+        if any(n.lower() in m.group(2).lower() for n in names):
+            level = len(m.group(1))
+            end = next((e for e in re.finditer(r"^(=+)\s*[^=].*?=+\s*$", readme[m.end():], re.M)
+                        if len(e.group(1)) >= level), None)
             out.append(readme[m.end(): m.end() + (end.start() if end else len(readme))])
     return "\n".join(out)
 

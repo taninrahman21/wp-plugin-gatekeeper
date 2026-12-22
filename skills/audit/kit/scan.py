@@ -219,9 +219,9 @@ def main():
                 line = t[max(ls, m.start() - 3000):(le if le != -1 else len(t))][:6000]
                 if re.search(r"<path\b|<svg\b|\sd=\\?['\"]M", line):
                     continue
-                around = t[max(0, m.start() - 40):m.end() + 40]
-                if re.fullmatch(r"[\d\s.,+\-A-Za-z]*", around) and len(re.findall(r"\d*\.\d+", around)) >= 6:
-                    continue  # a run of coordinates
+                # A run of coordinates: the next token is another number and the neighbourhood is full of decimals.
+                if re.match(r"[\s,\-]-?\.?\d", t[m.end():m.end() + 3]) and len(re.findall(r"\d*\.\d+", t[max(0, m.start() - 30):m.end() + 30])) >= 5:
+                    continue
                 if ver_tuple(v) > ver_tuple(version) and ver_tuple(v)[:2] == ver_tuple(version)[:2]:
                     w, c = loc(t, m.start(), p, root)
                     newer.add(f"{w} mentions {v} > Version {version}: {c}")
@@ -368,11 +368,11 @@ def main():
         # Added 2026-12-22: both ship as banner-commented browser builds and were missed (advanced-post-block 2.7.0).
         ("react-responsive-masonry", r"react-responsive-masonry v([\d.]+)"),
         # Added 2026-12-22: banner-less copies (Codestar's plugins.js strips Chosen's header) and compiled-in React Router.
-        ("Chosen, banner removed [deprecated upstream: A51 unless removed]", r"AbstractChosen\.default_(multiple)_text"),
+        ("Chosen, banner removed [deprecated upstream: A51 unless removed]", r"AbstractChosen\.default_(?:multiple)_text"),
         ("React Router (compiled)", r"__reactRouterVersion\s*=\s*['\"]([\d.]+)"),
         ("jQuery Easy Ticker", r"jQuery Easy Ticker v([\d.]+)"),
         # Added 2026-12-22 (panorama 1.9.2): 360 viewers and players that were only found by hand.
-        ("Panolens.js [archived upstream: A51]", r"PANOLENS\s*=|REVISION\s*=\s*['\"]\d+['\"][^;]{0,40}panolens|panolens\.js"),
+        ("Panolens.js [archived upstream: A51]", r"Panolens\.js v?(\d[\d.]*)|\.PANOLENS\s*=|@example PANOLENS\.|PANOLENS\s*=\s*\{"),
         ("Pannellum", r"Pannellum</a> ([\d.]+)|Pannellum ([\d.]+)"),
         ("Video.js", r"Video\.js ([\d.]+) <http"),
         ("videojs-vr", r"@name videojs-vr @version ([\d.]+)"),
@@ -389,6 +389,10 @@ def main():
             continue
         for name, pat in LIBS:
             if p.endswith(".css") and not name.startswith("Font Awesome"):
+                continue
+            # Libraries found by code signatures (not a banner): only in JavaScript, so a PHP file that merely
+            # registers the script is not reported as the library.
+            if p.endswith(".php") and name.startswith(("Panolens", "Tippy", "DOMPurify", "Chosen, banner removed", "React Router (compiled)")):
                 continue
             m = re.search(pat, t)
             if m:
@@ -562,9 +566,10 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
     strip_c = lambda s: re.sub(r"//[^\n]*|#[^\n]*|/\*.*?\*/", "", s, flags=re.S)
     vend_php = {p: t for p, t in texts.items() if p.endswith(".php") and p not in php
                 and not re.search(r"/vendor/(?:composer/|autoload\.php)", p.replace(root, ""))}
-    # Libraries the review team's own ruleset (Plugin Check phpcs-rulesets/plugin-review.xml) skips by name:
-    # reviewers do not ask authors to patch these SDKs, so their hits are counted, not listed (vendor-findings.md FS-3).
-    review_skip = re.compile(r"/(?:freemius|tgm-plugin-activation|dompdf|cmb2|redux-framework|cherry-framework|titan-framework|guzzlehttp)/")
+    # Libraries the review team's own ruleset (Plugin Check phpcs-rulesets/plugin-review.xml) excludes by NAME, so
+    # their hits are counted, not listed. The same ruleset also skips every */vendor/* and */vendors/* path; that
+    # generic exclusion is not used here, because reviewers still read bundled frameworks such as Codestar (C10, C12).
+    review_skip = re.compile(r"/(?:freemius|tgm-plugin-activation|dompdf|cmb2|redux-framework|cherry-framework|titan-framework|guzzlehttp|plugin-update-checker)/")
     skipped = sorted({review_skip.search(p.replace(root, "")).group(0).strip("/") for p in vend_php if review_skip.search(p.replace(root, ""))})
     vend_php = {p: t for p, t in vend_php.items() if not review_skip.search(p.replace(root, ""))}
     if skipped:
