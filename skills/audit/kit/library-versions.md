@@ -7,7 +7,13 @@ Compare `scan.py`'s "Bundled libraries" section with this table instead of looki
 | Library | Latest stable | Checked | Source | Notes |
 |---|---|---|---|---|
 | PDF.js | 6.5.438 | 2026-12-09 | https://github.com/mozilla/pdf.js/releases | CVE-2024-4367 affects < 4.2.67; mitigated when `isEvalSupported: false` is passed |
-| three.js | r187 | 2026-12-09 | https://github.com/mrdoob/three.js/releases | |
+| three.js | r188 (0.188.0) | 2026-12-22 | https://github.com/mrdoob/three.js/releases | |
+| Pannellum | 2.5.7 | 2026-12-22 | https://github.com/mpetroff/pannellum/releases | MIT; maintained (pushed 2026-12) |
+| Video.js | 10.10.0 (8.x line: 8.24.2) | 2026-12-22 | https://registry.npmjs.org/video.js | Apache-2.0; 7.x is behind. videojs-vr 2.0.0 (latest, last push 2024-12) supports Video.js 6/7 only |
+| DOMPurify | 3.5.2 | 2026-12-22 | https://registry.npmjs.org/dompurify | Security sanitizer: behind is Must fix. Compiled builds carry `.version="x",n.removed=[]` |
+| react-toastify / lucide-react | 11.2.0 / 1.94.0 | 2026-12-22 | npm | |
+| Photo Sphere Viewer | 5.15.1 | 2026-12-22 | https://registry.npmjs.org/@photo-sphere-viewer/core | MIT; maintained replacement for Panolens (video plugin + equirectangular video adapter) |
+| Floating UI | @floating-ui/react 0.27.20, @floating-ui/dom 1.8.1 | 2026-12-22 | npm | MIT; replacement for Tippy.js |
 | DearFlip Lite | 2.4.37 | 2026-12-09 | https://wordpress.org/plugins/3d-flipbook-dflip-lite/ | Lite edition is GPLv2+; the JS ships without a header |
 | Fuse.js | 7.5.0 | 2026-12-09 | https://github.com/krisk/Fuse/releases | Apache-2.0: keep the header or ship the licence |
 | Codestar Framework (free) | 2.3.1 | 2026-12-09 | https://github.com/Codestar/codestar-framework | Premium is sold separately; see vendor-findings.md |
@@ -38,7 +44,7 @@ Compare `scan.py`'s "Bundled libraries" section with this table instead of looki
 | WordPress (for Tested up to) | 7.2 (released 2026-12-08) | 2026-12-21 | https://api.wordpress.org/core/version-check/1.7/ | always re-check live: changes often |
 | Plugin Check (wordpress.org/plugins/plugin-check) | 2.2.0 (GitHub HEAD 2026-12-10) | 2026-12-12 | https://github.com/WordPress/plugin-check | the tool WordPress.org runs; pcp-run.sh updates it daily. Readme `Tested up to` below the current WordPress major is a Plugin Check ERROR (A47) |
 
-Deprecated or unmaintained (A51): Chosen (see above), Magnific Popup. A library counts as unmaintained when its repository is archived or its README/site says it is deprecated or no longer maintained; old release dates alone are not enough.
+Deprecated or unmaintained (A51): Chosen (see above), Magnific Popup, Panolens.js (pchen66/panolens.js archived, last push 2023-06-02; ships with three.js r117), Tippy.js and @tippyjs/react (atomiks repos archived, last push 2024-05; successor Floating UI). GitHub's API gives `archived: true` and the last push, not the archive date: quote it that way. A library counts as unmaintained when its repository is archived or its README/site says it is deprecated or no longer maintained; old release dates alone are not enough.
 
 Known non-GPL libraries that must never be bundled: GSAP/GreenSock (its own licence, not GPL), Fancybox 4 and 5, Highcharts, Font Awesome Pro.
 Image licences: CC BY 4.0 and CC0 are GPL-compatible (gnu.org license list, checked 2026-12-10); CC BY 3.0 is not listed there, so treat it as A1 Confirm.

@@ -48,9 +48,14 @@ def find_main(root):
 
 def section(readme, names):
     out = []
-    for m in re.finditer(r"^==\s*(.+?)\s*==\s*$", readme, re.M):
-        if any(n.lower() in m.group(1).lower() for n in names):
-            end = re.search(r"^==\s*[^=].*?==\s*$", readme[m.end():], re.M)
+    # Any heading level: "= External Services =" inside Description is common (panorama 1.9.2 was missed).
+    # The section runs to the next heading of the same or a higher level, so "= Service =" sub-headings
+    # under "== External services ==" stay inside it.
+    for m in re.finditer(r"^(=+)\s*([^=].*?)\s*=+\s*$", readme, re.M):
+        if any(n.lower() in m.group(2).lower() for n in names):
+            level = len(m.group(1))
+            end = next((e for e in re.finditer(r"^(=+)\s*[^=].*?=+\s*$", readme[m.end():], re.M)
+                        if len(e.group(1)) >= level), None)
             out.append(readme[m.end(): m.end() + (end.start() if end else len(readme))])
     return "\n".join(out)
 
@@ -156,7 +161,12 @@ def main():
         for _w, u in todo:
             if dom(u).split(".")[0] == author:
                 own.add(dom(u))
-    lines = [f"# URL check: {os.path.basename(root)}", "",
+    name = os.path.basename(root.rstrip("/"))
+    if name == "trunk":  # SVN working copy: name the plugin folder above it
+        name = os.path.basename(os.path.dirname(root.rstrip("/")))
+    elif os.path.basename(os.path.dirname(root.rstrip("/"))) in ("tags", "branches"):
+        name = os.path.basename(os.path.dirname(os.path.dirname(root.rstrip("/"))))
+    lines = [f"# URL check: {os.environ.get('AUDIT_SLUG', name)}", "",
              "Each URL is fetched with curl twice: with a browser User-Agent and with curl's own. WordPress.org's checker",
              "reported HTTP 520 for URLs that failed the browser-UA request here (plugin-c, 2026-12-12, precedent C7).",
              "FAIL = the author's own domain (Plugin URI / Author URI domain) fails either request: Must fix (A42, A20).",

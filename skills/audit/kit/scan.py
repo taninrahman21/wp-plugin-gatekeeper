@@ -159,6 +159,12 @@ def main():
     root = os.path.abspath(sys.argv[1])
     out_path = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
     slug = os.path.basename(root.rstrip("/"))
+    # An SVN working copy: trunk/ -> the plugin folder above it; tags/<v>/ or branches/<b>/ -> two levels up.
+    if slug == "trunk":
+        slug = os.path.basename(os.path.dirname(root.rstrip("/")))
+    elif os.path.basename(os.path.dirname(root.rstrip("/"))) in ("tags", "branches"):
+        slug = os.path.basename(os.path.dirname(os.path.dirname(root.rstrip("/"))))
+    slug = os.environ.get("AUDIT_SLUG", slug)
     R = Report()
 
     files = [p for p in walk(root) if os.path.splitext(p)[1].lower() in TEXT_EXT]
@@ -205,6 +211,17 @@ def main():
         for p, t in own.items():
             for m in re.finditer(r"(?<![\d.])(\d+\.\d+\.\d+)(?![\d.])", t):
                 v = m.group(1)
+                # Skip numbers that are not versions: a part with a leading zero (1.09.333), or SVG path data
+                # (icon builds such as bpl-icons-*.js hold thousands of "1.9.5"-like coordinates).
+                if any(len(x) > 1 and x.startswith("0") for x in v.split(".")):
+                    continue
+                ls, le = t.rfind("\n", 0, m.start()) + 1, t.find("\n", m.end())
+                line = t[max(ls, m.start() - 3000):(le if le != -1 else len(t))][:6000]
+                if re.search(r"<path\b|<svg\b|\sd=\\?['\"]M", line):
+                    continue
+                # A run of coordinates: the next token is another number and the neighbourhood is full of decimals.
+                if re.match(r"[\s,\-]-?\.?\d", t[m.end():m.end() + 3]) and len(re.findall(r"\d*\.\d+", t[max(0, m.start() - 30):m.end() + 30])) >= 5:
+                    continue
                 if ver_tuple(v) > ver_tuple(version) and ver_tuple(v)[:2] == ver_tuple(version)[:2]:
                     w, c = loc(t, m.start(), p, root)
                     newer.add(f"{w} mentions {v} > Version {version}: {c}")
@@ -348,15 +365,35 @@ def main():
         ("Codestar premium flag", r"public static \$premium\s*=\s*(true|false)"),
         # Added 2026-12-21: deprecated upstream ("# Deprecated" README, last release 2018-06-29): A51. Ships inside Codestar's plugins.js.
         ("Chosen [deprecated upstream: A51 unless removed]", r"Chosen,? v?([\d.]+),? a Select Box Enhancer|Chosen v([\d.]+)"),
+        # Added 2026-12-22: both ship as banner-commented browser builds and were missed (advanced-post-block 2.7.0).
+        ("react-responsive-masonry", r"react-responsive-masonry v([\d.]+)"),
+        # Added 2026-12-22: banner-less copies (Codestar's plugins.js strips Chosen's header) and compiled-in React Router.
+        ("Chosen, banner removed [deprecated upstream: A51 unless removed]", r"AbstractChosen\.default_(?:multiple)_text"),
+        ("React Router (compiled)", r"__reactRouterVersion\s*=\s*['\"]([\d.]+)"),
+        ("jQuery Easy Ticker", r"jQuery Easy Ticker v([\d.]+)"),
+        # Added 2026-12-22 (panorama 1.9.2): 360 viewers and players that were only found by hand.
+        ("Panolens.js [archived upstream: A51]", r"Panolens\.js v?(\d[\d.]*)|\.PANOLENS\s*=|@example PANOLENS\.|PANOLENS\s*=\s*\{"),
+        ("Pannellum", r"Pannellum</a> ([\d.]+)|Pannellum ([\d.]+)"),
+        ("Video.js", r"Video\.js ([\d.]+) <http"),
+        ("videojs-vr", r"@name videojs-vr @version ([\d.]+)"),
+        ("DOMPurify (compiled)", r"\.version\s*=\s*['\"]([\d.]+)['\"],\s*\w+\.removed\s*=\s*\[\]|DOMPurify ([\d.]+)"),
+        ("Tippy.js [archived upstream: A51]", r"tippy\.js v?([\d.]+)|data-tippy-root|tippy-box"),
+        ("Font Awesome", r"Font Awesome Free ([\d.]+)"),
         ("Freemius SDK", r"\$this_sdk_version\s*=\s*['\"]([\d.]+)"),
         ("DearFlip/DearViewer", r"version:\s*['\"]([\d.]+)['\"],\s*\n?\s*autoDetectLocation"),
     ]
     S = "Bundled libraries (compare with library-versions.md; vendor results in vendor-findings.md)"
     seen = set()
     for p, t in texts.items():
-        if not (p.endswith(".js") or p.endswith(".php")):
+        if not p.endswith((".js", ".php", ".css")):
             continue
         for name, pat in LIBS:
+            if p.endswith(".css") and not name.startswith("Font Awesome"):
+                continue
+            # Libraries found by code signatures (not a banner): only in JavaScript, so a PHP file that merely
+            # registers the script is not reported as the library.
+            if p.endswith(".php") and name.startswith(("Panolens", "Tippy", "DOMPurify", "Chosen, banner removed", "React Router (compiled)")):
+                continue
             m = re.search(pat, t)
             if m:
                 v = next((g for g in m.groups() if g), "present") if m.groups() else "present"
@@ -529,6 +566,14 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
     strip_c = lambda s: re.sub(r"//[^\n]*|#[^\n]*|/\*.*?\*/", "", s, flags=re.S)
     vend_php = {p: t for p, t in texts.items() if p.endswith(".php") and p not in php
                 and not re.search(r"/vendor/(?:composer/|autoload\.php)", p.replace(root, ""))}
+    # Libraries the review team's own ruleset (Plugin Check phpcs-rulesets/plugin-review.xml) excludes by NAME, so
+    # their hits are counted, not listed. The same ruleset also skips every */vendor/* and */vendors/* path; that
+    # generic exclusion is not used here, because reviewers still read bundled frameworks such as Codestar (C10, C12).
+    review_skip = re.compile(r"/(?:freemius|tgm-plugin-activation|dompdf|cmb2|redux-framework|cherry-framework|titan-framework|guzzlehttp|plugin-update-checker)/")
+    skipped = sorted({review_skip.search(p.replace(root, "")).group(0).strip("/") for p in vend_php if review_skip.search(p.replace(root, ""))})
+    vend_php = {p: t for p, t in vend_php.items() if not review_skip.search(p.replace(root, ""))}
+    if skipped:
+        R.add(SV, f"(not listed: {', '.join(skipped)}, which the review team's plugin-review.xml ruleset excludes by name)")
     for label, files in ((S, php), (SV, vend_php)):
         for p, t in files.items():
             for m in re.finditer(r"\$_(GET|POST|REQUEST|COOKIE|SERVER|FILES)\s*\[", t):
@@ -537,7 +582,7 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
                 stmt_start = max(t.rfind(";", 0, m.start()), t.rfind("{", 0, m.start()), t.rfind("}", 0, m.start())) + 1
                 before = strip_c(t[stmt_start:m.start()])
                 while True:  # peel nested unslash/trim wrappers: sanitize_text_field( wp_unslash( trim( $_X
-                    nb = re.sub(r"(?:wp_unslash|stripslashes(?:_deep)?|trim)\s*\(\s*$", "", before.rstrip())
+                    nb = re.sub(r"(?:(?:wp_unslash|stripslashes(?:_deep)?|trim)\s*\(|\(\s*array\s*\))\s*$", "", before.rstrip())  # also an (array) cast (2026-12-22)
                     if nb == before:
                         break
                     before = nb
@@ -569,7 +614,16 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
             norm = name.lower().replace("-", "_")
             if any(norm.startswith(px) or norm.replace("_", "").startswith(px) for px in prefixes if len(px) >= 4):
                 continue
-            ctx = t[max(0, m.start() - 400):m.start()]
+            # the note may sit just above the call or on the next lines (seen 2026-12-22)
+            # (only the line above, the call's own line and the line below, so a neighbour's note is not borrowed).
+            ls = t.rfind("\n", 0, t.rfind("\n", 0, m.start()))
+            le = t.find("\n", t.find("\n", m.end()) + 1)
+            ctx = t[max(0, ls):m.start()] + t[m.end():le if le >= 0 else len(t)]
+            # A comment further up (up to 400 characters) also counts when it names the shortcode itself
+            # ("The shortcode name below is kept for the same reason"; seen 2026-12-22).
+            far = " ".join(re.findall(r"//[^\n]*|/\*.*?\*/", t[max(0, m.start() - 400):m.start()], re.S))
+            if re.search(r"shortcode", far, re.I):
+                ctx += far
             note = "  (back-compat comment found nearby: precedent A3 applies)" if re.search(r"back-?compat|backward|legacy|kept|earlier versions|existing (?:posts|content)", ctx, re.I) else ""
             w, c = loc(t, m.start(), p, root)
             R.add(S, f"{w}: [{name}] (plugin prefixes seen: {', '.join(sorted(x for x in prefixes if len(x) >= 4))}){note}")
