@@ -52,3 +52,4 @@ STORED · woocommerce-bad-fixture.php
 RETURNED raw · woocommerce-bad-fixture.php: line 44
 set_transient( 'bad_fixture_raw_reviews'
 !set_transient( 'bad_fixture_clean_name'
+!update_post_meta( $post_id, '_bad_fixture_image_hash'

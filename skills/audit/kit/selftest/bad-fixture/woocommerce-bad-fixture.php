@@ -48,3 +48,8 @@ function bad_fixture_fetch_clean() { // sanitized before storing: must NOT be li
 	$name = sanitize_text_field( $body['name'] ?? '' );
 	set_transient( 'bad_fixture_clean_name', [ 'name' => $name, 'stars' => (int) ( $body['stars'] ?? 0 ) ], HOUR_IN_SECONDS );
 }
+function bad_fixture_import_image() { // the new post's ID and a hash are not remote data: must NOT be listed under C15
+	$body    = json_decode( wp_remote_retrieve_body( wp_remote_get( 'https://api.vendor.example/image' ) ), true );
+	$post_id = wp_insert_attachment( [ 'post_title' => sanitize_text_field( $body['title'] ) ], $body['file'] );
+	update_post_meta( $post_id, '_bad_fixture_image_hash', sha1( $body['url'] ) );
+}

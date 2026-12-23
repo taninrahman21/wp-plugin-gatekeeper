@@ -514,7 +514,7 @@ def _statement(t, pos):
 REMOTE_HINT = re.compile(r"font|remote|extern|cdn|track|analytic|telemetry|usage|phone_?home|gravatar", re.I)
 _ON = r"(?:true|1|['\"](?:1|yes|on|true|enabled)['\"])"
 _CLEAN_CALL = re.compile(r"\b(?:sanitize_\w+|absint|intval|floatval|boolval|wp_kses\w*|wp_strip_all_tags|esc_\w+|rest_sanitize_\w+|is_email|"
-                         r"isset|empty|count|strlen|is_\w+|in_array|array_key_exists|md5|sha1|\w*hash\w*|strtotime|"
+                         r"isset|empty|count|strlen|is_\w+|in_array|array_key_exists|md5|sha1|\w*hash\w*|strtotime|wp_(?:insert|update)_\w+|media_\w+|"
                          r"wp_remote_retrieve_(?:response_code|response_message|header|headers))\s*\(")
 _CLEAN_MAP = re.compile(r"\b(?:array_map|map_deep)\s*\((?=[^;]*['\"](?:sanitize_\w+|absint|intval|floatval|esc_\w+|wp_kses\w*|wp_strip_all_tags)['\"])")
 _PATH = r"(?:\[[^\[\]]*\]|->\w+)*"
@@ -585,15 +585,19 @@ def _remote_data_flow(t):
 
         def dirty(expr):
             left = _strip_clean(expr)
-            return bool(source.search(left)) or any(v in raw for v in re.findall(r"\$\w+", left))
+            return bool(source.search(left)) or any(v in raw for v in re.findall(r"\$this->\w+|\$\w+", left))
         for m in step.finditer(fn):
             word = m.group(0)
             if m.group("var"):
+                # $this->token is its own variable: one raw property must not make every $this->method() raw
+                prop = re.match(r"->\w+", m.group("path")) if m.group("var") == "$this" else None
+                name = m.group("var") + (prop.group(0) if prop else "")
+                whole = m.group("path") == (prop.group(0) if prop else "")
                 end = fn.find(";", m.end())
                 if dirty(fn[m.end():end if end != -1 else len(fn)]):
-                    raw.add(m.group("var"))
-                elif not m.group("path") and word.rstrip()[-2:-1] not in (".", "?"):
-                    raw.discard(m.group("var"))
+                    raw.add(name)
+                elif whole and word.rstrip()[-2:-1] not in (".", "?"):
+                    raw.discard(name)
             elif word.startswith("foreach"):
                 head = fn[m.end():_close(fn, m.end() - 1) - 1]
                 src, _, names = head.rpartition(" as ")
