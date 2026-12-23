@@ -510,6 +510,105 @@ def _statement(t, pos):
     return t[a:(b if b != -1 else len(t))]
 
 
+# Added 2026-12-23 (precedents C13-C15). Three patterns a real review rejected and this kit had not listed.
+REMOTE_HINT = re.compile(r"font|remote|extern|cdn|track|analytic|telemetry|usage|phone_?home|gravatar", re.I)
+_ON = r"(?:true|1|['\"](?:1|yes|on|true|enabled)['\"])"
+_CLEAN_CALL = re.compile(r"\b(?:sanitize_\w+|absint|intval|floatval|boolval|wp_kses\w*|wp_strip_all_tags|esc_\w+|rest_sanitize_\w+|is_email|"
+                         r"isset|empty|count|strlen|is_\w+|in_array|array_key_exists|md5|sha1|\w*hash\w*|strtotime|"
+                         r"wp_remote_retrieve_(?:response_code|response_message|header|headers))\s*\(")
+_CLEAN_MAP = re.compile(r"\b(?:array_map|map_deep)\s*\((?=[^;]*['\"](?:sanitize_\w+|absint|intval|floatval|esc_\w+|wp_kses\w*|wp_strip_all_tags)['\"])")
+_PATH = r"(?:\[[^\[\]]*\]|->\w+)*"
+
+
+def _blank_comments(t):
+    """PHP with comments blanked to spaces: strings are kept and every position stays the same."""
+    rx = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|/\*.*?\*/|//[^\n]*|#(?!\[)[^\n]*", re.S)
+    return rx.sub(lambda m: m.group(0) if m.group(0)[0] in "'\"" else re.sub(r"[^\n]", " ", m.group(0)), t)
+
+
+def _close(t, i):
+    """Position just after the ) that closes the ( at i. Strings are skipped."""
+    depth, n = 0, len(t)
+    while i < n:
+        ch = t[i]
+        if ch in "'\"":
+            i += 1
+            while i < n and t[i] != ch:
+                i += 2 if t[i] == "\\" else 1
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def _strip_clean(expr):
+    """expr without the parts that sanitize or only test a value: what is left is used raw."""
+    for rx in (_CLEAN_MAP, _CLEAN_CALL):
+        while True:
+            m = rx.search(expr)
+            if not m:
+                break
+            expr = expr[:m.start()] + " " + expr[_close(expr, m.end() - 1):]
+    expr = re.sub(r"\$\w+->get_error_\w+\s*\(\s*\)", " ", expr)
+    while True:  # (int) $x['a'] and (int) ( $x['a'] ?? 0 )
+        m = re.search(r"\(\s*(?:int|integer|float|double|bool|boolean)\s*\)\s*", expr)
+        if not m:
+            break
+        if expr[m.end():m.end() + 1] == "(":
+            end = _close(expr, m.end())
+        else:
+            v = re.match(r"\$\w+" + _PATH, expr[m.end():])
+            end = m.end() + (v.end() if v else 0)
+        expr = expr[:m.start()] + " " + expr[end:]
+    return re.sub(r"\$\w+" + _PATH + r"\s*[!=]==?|[!=]==?\s*(?:\(string\)\s*)?\$\w+" + _PATH, " ", expr)
+
+
+STORE = re.compile(r"\b(?:set_(?:site_)?transient|(?:update|add)_(?:site_|network_)?option|(?:update|add)_(?:post|user|term|comment)_meta|"
+                   r"update_metadata|add_metadata|wp_(?:insert|update)_(?:post|comment|term|user))\s*\(|\$wpdb->(?:insert|update|replace)\s*\(")
+
+
+def _remote_data_flow(t):
+    """Yield (kind, position) for remote response data kept raw. Follows variables inside one function only."""
+    t = _blank_comments(t)
+    cuts = [0] + [m.start() for m in re.finditer(r"\bfunction\s+&?\w+\s*\(", t)] + [len(t)]
+    source = re.compile(r"\bwp_remote_retrieve_body\s*\(|\bwp_(?:safe_)?remote_(?:get|post|request)\s*\(")
+    step = re.compile(r"(?P<var>\$\w+)(?P<path>" + _PATH + r"(?:\[\s*\])?)\s*(?:\.|\?\?)?=(?![=>])|\bforeach\s*\(|\breturn\b|" + STORE.pattern)
+    for a, b in zip(cuts, cuts[1:]):
+        fn = t[a:b]
+        if not source.search(fn):
+            continue
+        raw = set()
+
+        def dirty(expr):
+            left = _strip_clean(expr)
+            return bool(source.search(left)) or any(v in raw for v in re.findall(r"\$\w+", left))
+        for m in step.finditer(fn):
+            word = m.group(0)
+            if m.group("var"):
+                end = fn.find(";", m.end())
+                if dirty(fn[m.end():end if end != -1 else len(fn)]):
+                    raw.add(m.group("var"))
+                elif not m.group("path") and word.rstrip()[-2:-1] not in (".", "?"):
+                    raw.discard(m.group("var"))
+            elif word.startswith("foreach"):
+                head = fn[m.end():_close(fn, m.end() - 1) - 1]
+                src, _, names = head.rpartition(" as ")
+                if src and dirty(src):
+                    raw.update(re.findall(r"\$\w+", names))
+            elif word == "return":
+                end = fn.find(";", m.end())
+                if re.search(r"is_wp_error\s*\([^{;]*\{?\s*$", fn[max(0, m.start() - 120):m.start()]):
+                    continue  # if ( is_wp_error( $response ) ) { return $response; }: no remote data in it
+                if dirty(fn[m.end():end if end != -1 else len(fn)]):
+                    yield "RETURNED", a + m.start()
+            elif dirty(fn[m.end():_close(fn, m.end() - 1) - 1]):
+                yield "STORED", a + m.start()
+
+
 def extended_checks(R, root, texts, own, readme, hdr, slug):
     own_js = {p: t for p, t in own.items() if p.endswith(".js") and not third_party(p)}
     all_js = {p: t for p, t in own.items() if p.endswith(".js")}  # includes compiled bundles (shared vendor admin libraries etc.)
@@ -764,6 +863,51 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
         for m in re.finditer(r"(?:wordpress\.org|wp\.org)/[^\s'\"]*reviews/?\?filter=5|(?:discount|coupon|free\s+pro|unlock|reward|gift)[^.\n]{0,80}\b(?:review|rating|5\s*stars?|five[- ]stars?)\b", t, re.I):
             w, c = loc(t, m.start(), p, root)
             R.add(S, f"{w}: {c}")
+
+    # A21 / A38 / precedent C13: an option that nobody saved is read as "on". For a remote load that is no consent.
+    S = "[A21 · A38 · C13] Option read as ON when it was never saved (for a remote load or tracking: no opt-in, also on existing sites)"
+    unset = re.compile(r"(\$\w+)\s*=\s*get_(?:site_)?option\s*\([^;]*?(?:,\s*(?:null|false)\s*)?\)\s*;(?=.{0,300}?(?:"
+                       r"(?:null|false)\s*===\s*\1\s*\?\s*" + _ON + r"|\1\s*===\s*(?:null|false)\s*\?\s*" + _ON +
+                       r"|if\s*\(\s*(?:(?:null|false)\s*===\s*\1|\1\s*===\s*(?:null|false))\s*\)\s*\{?\s*return\s+" + _ON + r"\s*;))", re.S)
+    default_on = re.compile(r"\bget_(?:site_)?option\s*\(\s*([^;,()]+),\s*" + _ON + r"\s*\)")
+    array_on = re.compile(r"['\"]([\w-]*(?:google_?-?fonts?|tracking|analytics|telemetry|usage_?data)[\w-]*)['\"]\s*=>\s*" + _ON + r"(?=\s*[,\]\)])", re.I)
+    for p, t in php.items():
+        code = _blank_comments(t)
+        for m in unset.finditer(code):
+            w, c = loc(t, m.start(), p, root)
+            fn = code[max(0, m.start() - 200):m.end() + 60]
+            R.add(S, f"unset = on · {w}: {c}" + ("" if REMOTE_HINT.search(fn) else "  (name does not suggest a remote load: check what it switches on)"))
+        for m in default_on.finditer(code):
+            if REMOTE_HINT.search(m.group(1)):
+                w, c = loc(t, m.start(), p, root)
+                R.add(S, f"default on · {w}: {c}")
+        for m in array_on.finditer(code):
+            if re.search(r"default|parse_args", code[max(0, m.start() - 400):m.start()], re.I):
+                w, c = loc(t, m.start(), p, root)
+                R.add(S, f"default on · {w}: {c}")
+
+    # A88 / precedent C14: a field that takes an embed code. wp_kses() with script allowed saves arbitrary JavaScript.
+    S = "[A88 · A60 · C14] <script> allowed in a kses allow-list (arbitrary script insertion; a capability check does not excuse it)"
+    for p, t in php.items():
+        code = _blank_comments(t)
+        if not re.search(r"\bkses|allowed_?(?:html|tags)|safecss", code, re.I):
+            continue
+        for m in re.finditer(r"['\"]script['\"]\s*(?:=>|\]\s*=(?!=))\s*(?:\[|array\s*\(|true\b)", code):
+            w, c = loc(t, m.start(), p, root)
+            R.add(S, f"{w}: {c}")
+
+    # A60 / precedent C15: remote API data is input too ("either by a user or automatically"). PHPCS and Plugin Check do not see it.
+    S = "[A60 · C15] Remote API response kept without sanitizing (a (string) cast is not sanitizing)"
+    returned = defaultdict(list)
+    for p, t in php.items():
+        for kind, pos in (_remote_data_flow(t) if "wp_remote_" in t else ()):
+            w, c = loc(t, pos, p, root)
+            if kind == "STORED":
+                R.add(S, f"STORED · {w}: {c}")
+            else:
+                returned[p].append(str(t.count("\n", 0, pos) + 1))
+    for p, lines in returned.items():
+        R.add(S, f"RETURNED raw · {rel(p, root)}: line {', '.join(lines)}  (follow the callers to where the value is saved)")
 
     # A60 (security): hardcoded secrets / API keys in shipped files.
     for p, t in texts.items():

@@ -1,6 +1,6 @@
 {
   "name": "wp-plugin-gatekeeper",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "WordPress.org plugin compliance audit: reports only the issues WordPress.org would reject or close a plugin for, each with the official rule quoted.",
   "author": {
     "name": "Tanin Rahman",

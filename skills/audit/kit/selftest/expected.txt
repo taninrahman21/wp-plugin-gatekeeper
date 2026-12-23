@@ -41,3 +41,14 @@ credentials omit yes, no-referrer yes
 ON LOAD · api.vendor.example
 [fetch options: none]
 prefetch/preload link · build/admin.js
+# Precedents C13-C15 (added 2026-12-23). A line starting with "!" must NOT appear in the report.
+[A21 · A38 · C13] Option read as ON when it was never saved
+unset = on · woocommerce-bad-fixture.php
+default on · woocommerce-bad-fixture.php
+[A88 · A60 · C14] <script> allowed in a kses allow-list
+$allowed['script'] = [ 'src' => true
+[A60 · C15] Remote API response kept without sanitizing
+STORED · woocommerce-bad-fixture.php
+RETURNED raw · woocommerce-bad-fixture.php: line 44
+set_transient( 'bad_fixture_raw_reviews'
+!set_transient( 'bad_fixture_clean_name'

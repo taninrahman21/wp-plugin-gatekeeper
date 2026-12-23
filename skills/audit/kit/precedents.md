@@ -34,6 +34,7 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 - **Decided:** 2026-12-10, from guideline 8's text.
 - **Pattern:** a font or icon-font stylesheet (Font Awesome CSS) from a CDN.
 - **Why:** guideline 8 bans "Calling third party CDNs for reasons other than font inclusions", and the Common issues page lists "Calling font families from Google or their approved CDN (if GPL compatible)" as permitted. Not blocking: do not report (blocking-rules.md Part B). Font Awesome *JavaScript* from a CDN is still A22.
+- **Limit (added 2026-12-23, precedent C13):** this accepts the font CDN as a source. It does not accept a plugin's own fonts setting that counts as on when nobody saved it.
 
 ### A6. Pro upsell wording in a Pro feature list
 - **Decided:** 2026-12-10, plugin-a.
@@ -147,3 +148,27 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 - **Test:** scan.py "Bundled libraries" prints `Chosen [deprecated upstream: A51 unless removed]`; library-versions.md lists the deprecated ones.
 - **Fix:** remove the library (and its add-ons) from the bundle when nothing uses it, and guard the framework's wrapper (`$.fn.csf_chosen`) so it returns early; otherwise replace it with a maintained one.
 
+### C13. Remote service on for sites that never chose
+- **Confirmed:** 2026-12-23, plugin-k 1.0.7 (WordPress.org review email about "phoning home"). Two audits had passed it as "off on new installs".
+- **Pattern:** a back-compat default in front of a remote load. New installs save "off" on activation, but a site that updates has no saved value and gets "on":
+  `$value = get_option( 'prefix_remote_fonts', null ); return null === $value ? true : (bool) $value;`
+- **Rule:** A21 · A38 · Guideline 7: "plugins may not contact external servers without *explicit* and authorized consent." No saved choice is no consent. Precedent A5 (font CDNs) and a readme entry (A20) do not excuse it.
+- **Severity:** Critical.
+- **Test:** for every option that switches on a remote load, read what the code does when the option is missing, not only what activation saves. scan.py `[A21 · A38 · C13]`.
+- **Fix:** missing = off. Tell the admin once, on the plugin's own screen, that the feature is now off and where to turn it on.
+
+### C14. Settings field that saves an embed code with script tags
+- **Confirmed:** 2026-12-23, plugin-k 1.0.7 (WordPress.org review email about "arbitrary script insertion"). Two audits had passed it because of the capability check.
+- **Pattern:** a textarea for a third-party widget, saved through `wp_kses()` with `script` added to the allowed tags, even when only users with `unfiltered_html` can save it.
+- **Rule:** A88 · Review Checklist, not permitted: "Plugins that allow users to paste in raw JS/CSS/HTML/PHP without sanitization or security." Developer FAQ: "We also do not accept new plugins that allow arbitrary code insertion or execution." The plugin was already in the directory and was still held to it.
+- **Severity:** Critical.
+- **Test:** scan.py `[A88 · A60 · C14]`; also read every textarea labelled embed, snippet, widget or code.
+- **Fix:** ask for the widget's IDs only, validate their format, and let the plugin build the markup and enqueue the service's script from a fixed URL.
+
+### C15. Remote API response saved without sanitizing
+- **Confirmed:** 2026-12-23, plugin-k 1.0.7 (WordPress.org review email about sanitizing external data before storing it). No tool in the kit reported it.
+- **Pattern:** a value from `wp_remote_retrieve_body()` reaches `set_transient()`, `update_option()`, post meta or `wp_insert_post()` with only a cast: `$token = (string) $row['access_token']; set_transient( 'prefix_token', $token, DAY_IN_SECONDS );`. Tokens and error messages count too.
+- **Rule:** A60 · Common issues: "Data that is input (either by a user or automatically) must be sanitized as soon as possible." Escaping on output does not replace it.
+- **Severity:** Must fix.
+- **Test:** scan.py `[A60 · C15]`. STORED lines are direct hits. RETURNED lines leave the function raw: follow the callers, because the scanner does not. Plugin Check and PHPCS do not report this.
+- **Fix:** sanitize each value you keep, by type, before it is saved: `sanitize_text_field()`, `sanitize_textarea_field()`, `esc_url_raw()`, `absint()`, `(float)`.

@@ -23,3 +23,28 @@ function bad_fixture_favs() {
 		$raw = json_decode( wp_unslash( $_POST['favs'] ), true ); // C6: decoded raw; isset() and the comment must not hide it
 	}
 }
+function bad_fixture_fonts_on() {
+	$value = get_option( 'bad_fixture_google_fonts', null ); // C13: a site that never chose gets the remote fonts
+	return null === $value ? true : (bool) $value;
+}
+function bad_fixture_tracking() { return get_option( 'bad_fixture_tracking', 'yes' ); } // C13: on by default
+function bad_fixture_save_embed( $raw ) {
+	$allowed           = wp_kses_allowed_html( 'post' );
+	$allowed['script'] = [ 'src' => true, 'async' => true ]; // C14: arbitrary script insertion
+	update_option( 'bad_fixture_embed', wp_kses( $raw, $allowed ) );
+}
+function bad_fixture_fetch_reviews() {
+	$response = wp_remote_get( 'https://api.vendor.example/reviews' );
+	$body     = json_decode( wp_remote_retrieve_body( $response ), true );
+	$kept     = [];
+	foreach ( ( isset( $body['data'] ) ? $body['data'] : [] ) as $row ) {
+		$kept[] = [ 'text' => (string) $row['text'] ];
+	}
+	set_transient( 'bad_fixture_raw_reviews', $kept, HOUR_IN_SECONDS ); // C15: only a (string) cast
+	return $kept;
+}
+function bad_fixture_fetch_clean() { // sanitized before storing: must NOT be listed under C15
+	$body = json_decode( wp_remote_retrieve_body( wp_remote_get( 'https://api.vendor.example/clean' ) ), true );
+	$name = sanitize_text_field( $body['name'] ?? '' );
+	set_transient( 'bad_fixture_clean_name', [ 'name' => $name, 'stars' => (int) ( $body['stars'] ?? 0 ) ], HOUR_IN_SECONDS );
+}
