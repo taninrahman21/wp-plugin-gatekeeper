@@ -68,3 +68,14 @@ admin pages): build/admin.js
 !JSON · build/view.js
 bad_fixture_no_braces()
 written as HTML/CSS · build/blocks/admin-notes/view.js
+# Precedents C9, C17-C19 (added 2026-12-26 after a second-opinion review found issues the kit had no test for)
+[A22 · A39 · C17] Bundled data points to remote media files
+.pdf on templates.vendor.example
+importer bad_fixture_import_template() · includes/class-bad-templates.php:4  [copies files to uploads: NO]
+!on example.com
+[A76 · C18] Block editor code uses the core/editor store without a guard
+build/blocks/demo-poster/index.js:1
+[A12 · C19] Pro-list item that is also a free control
+'Enable Printing' · Pro list includes/class-bad-templates.php
+!'Reader Mode'
+[A4 · C9] Compiled files without their source in the package

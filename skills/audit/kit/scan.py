@@ -440,6 +440,7 @@ def main():
 
     # ---------- Extended checks (2026-12-12): handbook, team posts, Plugin Check gaps ----------
     extended_checks(R, root, texts, own, readme, hdr, slug)
+    gap_checks(R, root, own, readme)
 
     header = (f"# Pre-scan: {slug}\n\nCandidates only. Run each through the real-issue test and precedents.md "
               f"before it becomes a finding. Files scanned: {len(texts)} text files ({len(own)} own, {len(vendor)} vendor).\n")
@@ -611,6 +612,166 @@ def _remote_data_flow(t):
                     yield "RETURNED", a + m.start()
             elif dirty(fn[m.end():_close(fn, m.end() - 1) - 1]):
                 yield "STORED", a + m.start()
+
+
+
+def _body(code, start):
+    """Text of the {...} block that starts at or after start ('' when there is none)."""
+    i = code.find("{", start)
+    if i < 0:
+        return ""
+    depth = 0
+    for b in re.finditer(r"[{}]", code[i:i + 40000]):
+        depth += 1 if b.group(0) == "{" else -1
+        if depth == 0:
+            return code[i:i + b.end()]
+    return code[i:i + 40000]
+
+
+MEDIA_URL = re.compile(r"https?:\\?/\\?/([\w.-]+)(?:\\?/[^\s\"'<>()]*?)?\.(pdf|png|jpe?g|webp|gif|svg|mp4|webm|mp3|zip)\b", re.I)
+COPY_RE = re.compile(r"media_sideload_image|media_handle_sideload|wp_handle_sideload|download_url|wp_upload_bits|"
+                     r"copy_url|local_copy|sideload|wp_insert_attachment|WP_Filesystem|->put_contents", re.I)
+SAVE_RE = re.compile(r"\b(?:update_post_meta|add_post_meta|update_option|wp_insert_post|wp_update_post|set_theme_mod)\s*\(")
+
+
+CONTROL_RE = re.compile(r"['\"]type['\"]\s*=>\s*['\"](?:switcher|switch|checkbox|toggle|select|text|number|color|radio|button_set|slider)"
+                        r"|['\"](?:key|id)['\"]\s*=>|\b(?:ToggleControl|SelectControl|CheckboxControl|RangeControl|TextControl|"
+                        r"RadioControl|ToggleGroupControl)\b|add_settings_field\s*\(|<input\b")
+
+
+def gap_checks(R, root, own, readme):
+    """Checks added 2026-12-26 after a second-opinion review found five issues the kit had no test for
+    (precedents C9, C17, C18, C19)."""
+    php = {p: t for p, t in own.items() if p.endswith(".php")}
+    js = {p: t for p, t in own.items() if p.endswith(".js") and not third_party(p)}
+
+    # A22 / A39 / precedent C17: bundled data (templates, demos) that points at remote media files. Imported or
+    # inserted as-is, every visitor of the site loads the vendor's files, which is offloading, not a service.
+    S = ("[A22 · A39 · C17] Bundled data points to remote media files (imported as-is, visitors load them from "
+         "the vendor: check every import path copies them to uploads)")
+    counts, first = defaultdict(int), {}
+    for p, t in own.items():
+        if not p.endswith((".json", ".php", ".js")) or third_party(p) or "/languages/" in p:
+            continue
+        for m in MEDIA_URL.finditer(t):
+            host = m.group(1).lower()
+            if (host in DOC_HOSTS or any(host.endswith(h) for h in OK_HOSTS) or re.search(r"(?:^|\.)example\.(?:com|org|net)$", host)
+                    or host.endswith((".test", ".local")) or is_comment(t, m.start())):
+                continue
+            key = (rel(p, root), host, m.group(2).lower().replace("jpeg", "jpg"))
+            counts[key] += 1
+            first.setdefault(key, loc(t, m.start(), p, root)[0])
+    # A catalog, not a stray image: a .json data file, or 5+ files from one host in one file. Single admin images on the
+    # vendor's domain are listed in the "Remote hosts" section above (A22) and stay there.
+    per_file = defaultdict(int)
+    for (f, host, ext), n in counts.items():
+        per_file[(f, host)] += n
+    counts = {k: n for k, n in counts.items() if k[0].endswith(".json") or per_file[(k[0], k[1])] >= 5}
+    if counts:
+        for (f, host, ext), n in sorted(counts.items(), key=lambda kv: -kv[1]):
+            R.add(S, f"{n} × .{ext} on {host} · first at {first[(f, host, ext)]}")
+        for p, t in php.items():
+            code = _blank_comments(t)
+            for m in re.finditer(r"\bfunction\s+(\w*(?:import|demo|install_template|insert_template)\w*)\s*\(", code, re.I):
+                body = _body(code, m.end())
+                if not body:
+                    continue
+                if not (SAVE_RE.search(body) or re.search(r"(?:new\s+|::)\w*(?:Import|Transfer)\w*", body)):
+                    continue  # builds a URL or a preview: saves nothing
+                w, _ = loc(t, m.start(1), p, root)
+                R.add(S, f"importer {m.group(1)}() · {w}  [copies files to uploads: {'yes' if COPY_RE.search(body) else 'NO'}]")
+
+    # A76 / precedent C18: block editor code that calls the core/editor (or core/edit-post) store without a guard.
+    # The Widgets and Customizer editors have no such store unless the script depends on wp-editor: TypeError.
+    S = ("[A76 · C18] Block editor code uses the core/editor store without a guard (TypeError on the Widgets screen "
+         "when the script does not depend on wp-editor)")
+    store = re.compile(r"(?:\(\s*0\s*,\s*[\w$.]+\)|[\w$.]+)\(\s*['\"]core/(?:editor|edit-post)['\"]\s*\)")
+    for p, t in js.items():
+        rp = rel(p, root).replace("\\", "/")
+        asset = os.path.splitext(p)[0] + ".asset.php"
+        deps = read(asset) if os.path.exists(asset) else ""
+        if "'wp-editor'" in deps or '"wp-editor"' in deps:
+            continue
+        block_json = os.path.join(os.path.dirname(p), "block.json")
+        bj = read(block_json) if os.path.exists(block_json) else ""
+        if re.search(r'"inserter"\s*:\s*false|"parent"\s*:', bj):
+            continue
+        if not (bj or re.search(r"registerBlockType\s*\(", t)):
+            continue  # a script for the post editor only never loads on the Widgets screen
+        hits = []
+        for m in store.finditer(t):
+            after, before = t[m.end():m.end() + 2], t[max(0, m.start() - 40):m.start()]
+            if is_comment(t, m.start()):
+                continue
+            if after.lstrip().startswith(".") or re.search(r"\}\s*=\s*$", before):
+                hits.append(m.start())
+        if hits:
+            w, c = loc(t, hits[0], p, root)
+            more = f" (+{len(hits) - 1} more in this file)" if len(hits) > 1 else ""
+            R.add(S, f"{w}: {c}{more}  [asset deps: {'no wp-editor' if deps else 'no .asset.php found'}]")
+
+    # A12 / precedent C19: a Pro / upgrade list that names a control the free plugin already has.
+    S = ("[A12 · C19] Pro-list item that is also a free control (G9: 'Implying users must pay to unlock "
+         "included features')")
+    lit = re.compile(r"(?:__|_e|esc_html__|esc_attr__|esc_html_e)\(\s*(['\"])((?:\\.|(?!\1).){3,120})\1")
+    lists = []  # (path, start, end, [strings])
+    for p, t in php.items():
+        code = _blank_comments(t)
+        for m in re.finditer(r"\bfunction\s+(\w*(?:pro_?features?|premium_?features?|pro_?list|locked_?features?|upsell)\w*)\s*\(", code, re.I):
+            body = _body(code, m.end())
+            strings = [x.group(2) for x in lit.finditer(body)]
+            if len(strings) >= 3:
+                start = code.find(body, m.end())
+                lists.append((p, start, start + len(body), strings))
+    pro_ctx = []  # every Pro / upsell call region, also short ones: a match inside any of them is not a free control
+    for p, t in php.items():
+        code = _blank_comments(t)
+        for m in re.finditer(r"\b\w*(?:pro_?features?|premium_?features?|pro_?list|pro_?title|pro_?badge|pro_?label|locked_?features?)\w*\s*\(", code, re.I):
+            if re.search(r"\bfunction\s+$", code[max(0, m.start() - 12):m.start()]):
+                continue
+            end = _close(code, m.end() - 1)
+            strings = [x.group(2) for x in lit.finditer(code[m.start():end])]
+            pro_ctx.append((p, m.start(), end))
+            if len(strings) >= 3:
+                lists.append((p, m.start(), end, strings))
+    for p, t in js.items():
+        for m in re.finditer(r"\b(?:proFeatures|premiumFeatures|pro_features|lockedFeatures)\s*[:=]\s*\[", t):
+            end = t.find("]", m.end())
+            strings = re.findall(r"(['\"])((?:\\.|(?!\1).){3,120})\1", t[m.end():end])
+            if len(strings) >= 3:
+                lists.append((p, m.start(), end, [x[1] for x in strings]))
+    seen_c19 = set()
+    for p, start, end, strings in lists:
+        for s_ in dict.fromkeys(strings):
+            if re.search(r"\b(?:pro|premium|upgrade|refund|pricing|price|buy|plan|licen[cs]e|guarantee|support)\b", s_, re.I):
+                continue  # upsell chrome, not a feature name
+            q = re.compile(r"(['\"])" + re.escape(s_) + r"\1")
+            elsewhere = []
+            for p2, t2 in list(php.items()) + list(js.items()):
+                for m2 in q.finditer(t2):
+                    if p2 == p and start <= m2.start() <= end:
+                        continue
+                    if any(p2 == lp and ls <= m2.start() <= le for lp, ls, le, _ in lists) or \
+                            any(p2 == cp and cs <= m2.start() <= ce for cp, cs, ce in pro_ctx):
+                        continue
+                    near = t2[max(0, m2.start() - 250):m2.end() + 250]
+                    if not CONTROL_RE.search(near) or re.match(r"[^;]{0,160}?['\"]fields['\"]\s*=>", t2[m2.end():m2.end() + 200], re.S):
+                        continue  # a heading, a section title or a sentence, not a setting someone can switch on
+                    elsewhere.append(loc(t2, m2.start(), p2, root)[0])
+            if elsewhere and (s_, tuple(elsewhere[:3])) not in seen_c19:
+                seen_c19.add((s_, tuple(elsewhere[:3])))
+                R.add(S, f"'{s_}' · Pro list {loc(own[p], start, p, root)[0]} · also used at {', '.join(elsewhere[:3])}"
+                         "  (check that it is a free control, not another Pro list)")
+
+    # A4 / precedent C9: compiled files ship, src/ does not. The readme's linked tags must build the shipped files.
+    S = "[A4 · C9] Compiled files without their source in the package (build the readme's linked tags and compare)"
+    has_build = os.path.isdir(os.path.join(root, "build")) or any(re.search(r"\.min\.js$", p) and not third_party(p) for p in own)
+    has_src = any(os.path.isdir(os.path.join(root, d)) for d in ("src", "source", "resources", "assets/src"))
+    if has_build and not has_src:
+        links = sorted(set(re.findall(r"https?://(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)/[\w.-]+/[\w.-]+(?:/(?:tree|releases/tag|commit)/[\w.-]+)?", readme)))
+        R.add(S, "no src/ in the package; readme links: " + (", ".join(links) if links else "NONE (A4 break: no public source)"))
+        R.add(S, "test: clone each link at the named tag (the plugin's own repo at the release tag), npm ci && npm run build, "
+                 "then cmp every build/ file. New code or strings = Must fix (C9); only paths/hashes differ = fine")
 
 
 def extended_checks(R, root, texts, own, readme, hdr, slug):

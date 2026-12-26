@@ -124,7 +124,7 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 ### C9. Public source that does not build the shipped files
 - **Confirmed:** 2026-12-12, plugin-c 2.2.1 (fourth pass). The plugin stopped shipping `src/` and linked GitHub tag `v2.2.1` instead (allowed by G4). Building that tag with the linked tag of the vendor's shared build library (`npm ci && npm run build`) gave `build/view.js`, `index.js` and `admin-dashboard.js` that differ from the shipped ones: the shipped files call a font-loading function and carry the changelog line "Fixed: alerts that use a Google font load that font again", which are not in the public source.
 - **Rule:** A4 · G4: "provide public, maintained access to their source code and any build tools". The linked source must be the source of the code that ships; a tag behind the release does not meet it. Same test as A97 (Review Checklist: minified files only "if the original files are also provided").
-- **Test:** when `src/` is not shipped, clone the linked tags into a scratch folder, build, and `cmp` each `build/` file with the shipped one. Differences that come only from build paths or hashes are fine; new code or strings are a Must fix.
+- **Test:** when `src/` is not shipped (scan.py `[A4 · C9]` says so and lists the readme's links), clone the linked tags into a scratch folder, build, and `cmp` each `build/` file with the shipped one. Also build with the version of each companion repository the readme names: a readme that names an older companion tag than the one that built the release breaks the rule the same way. Differences that come only from build paths or hashes are fine; new code or strings are a Must fix.
 - **Fix:** commit and push the source that built the release, and point the release tag (and the readme's tag/commit) at that commit; or rebuild the zip from the tag as published.
 
 ### C10. Request value decoded or stored raw, then sanitized field by field later
@@ -182,3 +182,30 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 - **Test:** scan.py `[A60 · C16]`, then follow each value. To prove it, save the typed markup as a Contributor (kses on) and open the published page in a browser. The page also needs one real block, so that view.js is loaded, and the typed JSON needs the block's full default settings, or it fails to mount and looks safe.
 - **Not an issue:** every value is validated in the script before use, or the data only reaches React text, which is escaped. A script that runs only on the plugin's own admin page, on markup the plugin prints there, is not reachable this way.
 - **Fix:** validate in **both** places. In PHP, and again in the script just before a value becomes CSS, HTML or a URL: an allow-list for colours, sizes and units, a protocol check for URLs, and a pattern for the element's id when it is used in a selector. Do not rewrite saved content.
+
+### C17. Template or demo import that keeps the vendor's remote media URLs
+- **Confirmed:** 2026-12-26, one of the vendor's plugins, in a second-opinion review with a logged-out render test (no WordPress.org email yet). The scanner had no check for it.
+- **Pattern:** the plugin ships a template catalog (`templates.json`) whose sample PDFs and covers live on the vendor's template site. The import handler saves those URLs into the new post as they are; only the admin preview copies files to uploads. Every visitor of a page built from a template then loads the file from the vendor. The readme said the files are copied on import.
+- **Rule:** A22 · Guideline 7: "Offloading assets (including images and scripts) that are unrelated to a service." Common issues "Calling files remotely": "Calling images from your own domain – They should be included in your plugin." Also A39 when the readme states a different "when".
+- **Severity:** Must fix. A demo file is not a service the site owner signed up for, and the admin's click on Import is not consent from the site's visitors.
+- **Test:** scan.py `[A22 · A39 · C17]` lists remote media in bundled catalogs and every importer function, with `copies files to uploads: NO` when its body has no sideload/copy call. Follow the import to where the URL is saved, then render a page built from a template while logged out and watch its requests.
+- **Not an issue:** the import copies each file into the Media Library (`media_sideload_image()`, `download_url()` + `media_handle_sideload()`) and saves the local URL; or the catalog only drives an admin preview that never saves the URL.
+- **Fix:** copy the PDF and the cover into the Media Library during import and save the local URL; if the copy fails, leave the field empty for the user to fill. Make the readme's External services entry say exactly when the template site is contacted.
+
+### C18. Block editor code that calls the core/editor store without a guard
+- **Confirmed:** 2026-12-26, one of the vendor's plugins, in a second-opinion review (from the code and dependency tree; the same shared component ships in three more of the vendor's plugins). No tool in the kit reported it, because the runtime test runs no JavaScript.
+- **Pattern:** `select( 'core/editor' ).getCurrentPostType()` or `const { getDeviceType } = select( 'core/editor' )` in a block's editor script, while the block's `index.asset.php` does not list `wp-editor`. The Widgets and Customizer editors do not load `wp-editor`, so the store is `undefined` there and the block throws a TypeError as soon as it is inserted or shown.
+- **Rule:** A76 · Review Checklist Code: "No PHP or JS errors."
+- **Severity:** Must fix.
+- **Test:** scan.py `[A76 · C18]`. It skips scripts that depend on `wp-editor` and blocks with `"inserter": false` or a `parent`. To prove it, switch to a classic theme, open Appearance › Widgets (or the Customizer), insert the block and read the console.
+- **Not an issue:** every call is guarded (`select( 'core/editor' )?.getCurrentPostType?.()`), or the script only loads on the post editor (`enqueue_block_editor_assets` with a screen check and no `registerBlockType`).
+- **Fix:** guard each call with `?.` and give a fallback (`'desktop'` for the device type, `null` for the post type), or use `core/block-editor` settings where they hold the same value.
+
+### C19. Pro list that names a feature the free plugin already has
+- **Confirmed:** 2026-12-26, one of the vendor's plugins, in a second-opinion review. The Quick Embedder's "In Pro" list named "Enable Printing" while the same screen and the shortcode offer printing for free.
+- **Pattern:** a locked "Pro features" list (a PHP helper that renders a list, a `proFeatures` array in the dashboard) holding a label that is also a working control in the free plugin.
+- **Rule:** A12 · Guideline 9: "Implying users must pay to unlock included features".
+- **Severity:** Must fix.
+- **Test:** scan.py `[A12 · C19]` reports Pro-list strings that also appear, word for word, as a free setting, control label or shortcode option. Then compare the rest of each list with the readme's free feature list by hand: a reworded free feature does not match word for word.
+- **Not an issue:** the Pro item really is a different feature (a Pro-only variant of a free switch, worded so: "Per-document printing rules").
+- **Fix:** remove the free items from every Pro list, or reword them to the Pro-only part.
