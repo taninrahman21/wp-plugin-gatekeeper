@@ -66,3 +66,5 @@ admin pages): build/admin.js
 !JSON · build/admin.js
 [file also writes: HTML, CSS]
 !JSON · build/view.js
+bad_fixture_no_braces()
+written as HTML/CSS · build/blocks/admin-notes/view.js

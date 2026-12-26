@@ -62,3 +62,6 @@ if ( ! function_exists( 'str_contains' ) ) { // polyfill: must NOT be listed und
 if ( ! function_exists( 'bad_fixture_fs' ) ) { // Freemius accessor: must NOT be listed under A66
 	function bad_fixture_fs() { return fs_dynamic_init( [ 'slug' => 'bad-fixture-slug' ] ); }
 }
+if ( ! function_exists( 'bad_fixture_no_braces' ) ) // A66: also without braces
+	function bad_fixture_no_braces() { return 2; }
+/* bad_fixture_fs()->add_filter( 'plugin_icon', 'x' ); a commented-out filter must not hide the A81 icon line */
