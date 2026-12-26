@@ -188,7 +188,7 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 - **Pattern:** the plugin ships a template catalog (`templates.json`) whose sample PDFs and covers live on the vendor's template site. The import handler saves those URLs into the new post as they are; only the admin preview copies files to uploads. Every visitor of a page built from a template then loads the file from the vendor. The readme said the files are copied on import.
 - **Rule:** A22 · Guideline 7: "Offloading assets (including images and scripts) that are unrelated to a service." Common issues "Calling files remotely": "Calling images from your own domain – They should be included in your plugin." Also A39 when the readme states a different "when".
 - **Severity:** Must fix. A demo file is not a service the site owner signed up for, and the admin's click on Import is not consent from the site's visitors.
-- **Test:** scan.py `[A22 · A39 · C17]` lists remote media in bundled catalogs and every importer function, with `copies files to uploads: NO` when its body has no sideload/copy call. Follow the import to where the URL is saved, then render a page built from a template while logged out and watch its requests.
+- **Test:** scan.py `[A22 · A39 · C17]` lists remote media in bundled catalogs and every importer function, with `copies files to uploads: NO` when neither its body nor a helper it calls in the same file has a sideload/copy call. Follow the import to where the URL is saved, then render a page built from a template while logged out and watch its requests.
 - **Not an issue:** the import copies each file into the Media Library (`media_sideload_image()`, `download_url()` + `media_handle_sideload()`) and saves the local URL; or the catalog only drives an admin preview that never saves the URL.
 - **Fix:** copy the PDF and the cover into the Media Library during import and save the local URL; if the copy fails, leave the field empty for the user to fill. Make the readme's External services entry say exactly when the template site is contacted.
 
@@ -197,8 +197,8 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 - **Pattern:** `select( 'core/editor' ).getCurrentPostType()` or `const { getDeviceType } = select( 'core/editor' )` in a block's editor script, while the block's `index.asset.php` does not list `wp-editor`. The Widgets and Customizer editors do not load `wp-editor`, so the store is `undefined` there and the block throws a TypeError as soon as it is inserted or shown.
 - **Rule:** A76 · Review Checklist Code: "No PHP or JS errors."
 - **Severity:** Must fix.
-- **Test:** scan.py `[A76 · C18]`. It skips scripts that depend on `wp-editor` and blocks with `"inserter": false` or a `parent`. To prove it, switch to a classic theme, open Appearance › Widgets (or the Customizer), insert the block and read the console.
-- **Not an issue:** every call is guarded (`select( 'core/editor' )?.getCurrentPostType?.()`), or the script only loads on the post editor (`enqueue_block_editor_assets` with a screen check and no `registerBlockType`).
+- **Test:** scan.py `[A76 · C18]`. It skips scripts that depend on `wp-editor` (or `wp-edit-post`, which loads it) and blocks with `"inserter": false` or a `parent`. To prove it, switch to a classic theme, open Appearance › Widgets (or the Customizer), insert the block and read the console.
+- **Not an issue:** every call is guarded (`select( 'core/editor' )?.getCurrentPostType?.()`, `const { x } = select( 'core/editor' ) ?? {}`, an `if` or `&&` on the store), or the script only loads on the post editor (`enqueue_block_editor_assets` with a screen check and no `registerBlockType`).
 - **Fix:** guard each call with `?.` and give a fallback (`'desktop'` for the device type, `null` for the post type), or use `core/block-editor` settings where they hold the same value.
 
 ### C19. Pro list that names a feature the free plugin already has
@@ -206,6 +206,6 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 - **Pattern:** a locked "Pro features" list (a PHP helper that renders a list, a `proFeatures` array in the dashboard) holding a label that is also a working control in the free plugin.
 - **Rule:** A12 · Guideline 9: "Implying users must pay to unlock included features".
 - **Severity:** Must fix.
-- **Test:** scan.py `[A12 · C19]` reports Pro-list strings that also appear, word for word, as a free setting, control label or shortcode option. Then compare the rest of each list with the readme's free feature list by hand: a reworded free feature does not match word for word.
+- **Test:** scan.py `[A12 · C19]` reports Pro-list strings that also appear, with the same words (capitals ignored), as a free setting, control label or shortcode option. Then compare the rest of each list with the readme's free feature list by hand: a reworded free feature does not match word for word.
 - **Not an issue:** the Pro item really is a different feature (a Pro-only variant of a free switch, worded so: "Per-document printing rules").
 - **Fix:** remove the free items from every Pro list, or reword them to the Pro-only part.

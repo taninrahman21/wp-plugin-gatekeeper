@@ -48,7 +48,10 @@ The report sorts findings into **Critical**, **Must fix** and **Confirm** (thing
 ```
 bash skills/audit/kit/refresh-guidelines.sh    # re-download guidelines, Common issues, handbook, team posts, Plugin Check codes
 bash skills/audit/kit/selftest/run.sh          # after changing scan.py: must report N/N found
+python3 -I skills/audit/kit/selftest/edge-cases.py   # same: other code styles and safe look-alikes
 ```
+
+GitHub runs both tests on every pull request (`.github/workflows/selftest.yml`).
 
 `kit/precedents.md` records past decisions: items WordPress.org confirmed or that turned out not to be issues. The audit applies these automatically.
 
