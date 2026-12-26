@@ -1,0 +1,1 @@
+(()=>{const s=window.wp.data;const t=(0,s.select)("core/editor").getCurrentPostType();const g=(0,s.select)("core/editor");const ok=g?.getCurrentPostId?.();window.wp.blocks.registerBlockType("bad-fixture/demo-poster",{edit:()=>t});})();

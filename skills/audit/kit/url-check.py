@@ -48,7 +48,7 @@ def find_main(root):
 
 def section(readme, names):
     out = []
-    # Any heading level: "= External Services =" inside Description is common (panorama 1.9.2 was missed).
+    # Any heading level: "= External Services =" inside Description is common (plugin-m 1.9.2 was missed).
     # The section runs to the next heading of the same or a higher level, so "= Service =" sub-headings
     # under "== External services ==" stay inside it.
     for m in re.finditer(r"^(=+)\s*([^=].*?)\s*=+\s*$", readme, re.M):
