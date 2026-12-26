@@ -1,6 +1,6 @@
 === WooCommerce Bad Fixture ===
 Contributors: Some Body
-Tags: a
+Tags: a, b, c, d, e, f
 Requires at least: 6.0
 Tested up to: 6.0
 Stable tag: trunk

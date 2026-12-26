@@ -53,3 +53,15 @@ function bad_fixture_import_image() { // the new post's ID and a hash are not re
 	$post_id = wp_insert_attachment( [ 'post_title' => sanitize_text_field( $body['title'] ) ], $body['file'] );
 	update_post_meta( $post_id, '_bad_fixture_image_hash', sha1( $body['url'] ) );
 }
+if ( ! function_exists( 'bad_fixture_wrapped' ) ) { // A66: own function behind if-exists
+	function bad_fixture_wrapped() { return 1; }
+}
+if ( ! function_exists( 'str_contains' ) ) { // polyfill: must NOT be listed under A66
+	function str_contains( $h, $n ) { return false !== strpos( $h, $n ); }
+}
+if ( ! function_exists( 'bad_fixture_fs' ) ) { // Freemius accessor: must NOT be listed under A66
+	function bad_fixture_fs() { return fs_dynamic_init( [ 'slug' => 'bad-fixture-slug' ] ); }
+}
+if ( ! function_exists( 'bad_fixture_no_braces' ) ) // A66: also without braces
+	function bad_fixture_no_braces() { return 2; }
+/* bad_fixture_fs()->add_filter( 'plugin_icon', 'x' ); a commented-out filter must not hide the A81 icon line */

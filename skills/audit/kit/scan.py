@@ -228,7 +228,7 @@ def main():
         for n in sorted(newer)[:MAX_HITS]:
             R.add("Version newer than header (unbumped release?)", n)
     tags = [t.strip() for t in rm.get("Tags", "").split(",") if t.strip()]
-    R.add(S, f"Tags ({len(tags)}): {', '.join(tags)}" + ("  <- over 5 (checklist)" if len(tags) > 5 else ""))
+    R.add(S, f"Tags ({len(tags)}): {', '.join(tags)}" + ("  <- OVER 5: A40, Must fix (Guideline 12: 'over 5 tags total')" if len(tags) > 5 else ""))
     R.add(S, f"Tested up to: {rm.get('Tested up to')} (compare with the live version check in the prompt)")
     short = ""
     m = re.search(r"===.*?===\s*\n(?:[A-Za-z ]+:.*\n)+\s*\n(.+)", readme)
@@ -835,6 +835,59 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
                 w, c = loc(t, m.start(), p, root)
                 R.add(S, f"{w}: {c}")
 
+    # A81, added 2026-12-26 (FS-5 in vendor-findings.md): the Freemius SDK looks for assets/img/<slug>.*; when it is
+    # missing, get_local_icon_url() copies the default icon there, inside the plugin folder, as the opt-in screen opens.
+    # The SDK builds the path from variables, so the check above cannot see it.
+    slugs = {m.group(1) for t in php.values() if "fs_dynamic_init" in t
+             for m in re.finditer(r"['\"]slug['\"]\s*=>\s*['\"]([\w-]+)['\"]", t)} or {slug}
+    for p, t in texts.items():
+        if not p.endswith(".php") or not re.search(r"function\s+get_local_icon_url\s*\(", t):
+            continue
+        sdk = os.path.dirname(os.path.dirname(p))  # <sdk>/includes/class-freemius.php
+        img = os.path.join(sdk, "assets", "img")
+        names = os.listdir(img) if os.path.isdir(img) else []
+        filtered = any(not q.startswith(sdk + os.sep)
+                       and re.search(r"add_filter\s*\(\s*['\"](?:fs_)?plugin_icon", _blank_comments(u))
+                       for q, u in texts.items() if q.endswith(".php") and "plugin_icon" in u)
+        if filtered or any(n.startswith(s + ".") for n in names for s in slugs):
+            continue
+        R.add(S, f"Freemius icon · {rel(p, root)}: no {rel(img, root)}/{'|'.join(sorted(slugs))}.* in the package and no "
+                 "'plugin_icon' filter, so the SDK copies an icon into the plugin folder (vendor-findings.md FS-5)")
+
+    # A66 / Common issues "Prefixing", added 2026-12-26: "Using if-exists should be reserved for shared libraries only."
+    # Lists the plugin's own functions declared inside if ( ! function_exists( 'name' ) ). Not listed: the Freemius
+    # accessor (the SDK's documented snippet, my_fs()), bundled libraries, and WordPress / PHP names (polyfills).
+    S = "[A66] Own function wrapped in function_exists (Common issues: 'Using if-exists should be reserved for shared libraries only')"
+    guard = re.compile(r"(?:!\s*|\bfalse\s*===?\s*)\\?function_exists\s*\(\s*(?:__NAMESPACE__\s*\.\s*)?(['\"])([\w\\]+)\1\s*\)", re.I)
+    polyfill = re.compile(r"(?:wp|str|array|mb|iconv|json|ctype|hash|random|is|get|the|esc|sanitize|_)_|each$", re.I)
+    for p, t in own.items():
+        if not p.endswith(".php") or third_party(p) or review_skip.search(p.replace(root, "")) or "/dependencies/" in p.replace(root, ""):
+            continue
+        code = _blank_comments(t)
+        for m in guard.finditer(code):
+            name = m.group(2).split("\\")[-1]
+            if polyfill.match(name) or name.endswith("_fs"):
+                continue
+            # The guarded code: up to the matching }, up to endif, or the one statement after an if without braces.
+            head = re.compile(r"[^{};:]*").match(code, m.end()).end()
+            if code[head:head + 1] == "{":
+                depth, end = 0, head
+                for b in re.finditer(r"[{}]", code[head:head + 20000]):
+                    depth += 1 if b.group(0) == "{" else -1
+                    end = head + b.end()
+                    if depth == 0:
+                        break
+            elif code[head:head + 1] == ":":
+                end = code.find("endif", head)
+                end = len(code) if end < 0 else end
+            else:
+                end = m.end() + 300
+            d = re.compile(r"\bfunction\s+&?\s*(" + re.escape(name) + r")\s*\(", re.I).search(code, m.end(), end)
+            if not d or "fs_dynamic_init" in code[d.end():end]:
+                continue
+            w, c = loc(t, d.start(1), p, root)
+            R.add(S, f"{w}: {name}()")
+
     # A84 / Walkthrough: uninstall.php must start with the WP_UNINSTALL_PLUGIN check (Plugin Check uninstall_missing_constant_check).
     for p, t in php.items():
         if os.path.basename(p) == "uninstall.php" and not re.search(r"defined\s*\(\s*['\"]WP_UNINSTALL_PLUGIN['\"]", t[:3000]):
@@ -912,6 +965,62 @@ def extended_checks(R, root, texts, own, readme, hdr, slug):
                 returned[p].append(str(t.count("\n", 0, pos) + 1))
     for p, lines in returned.items():
         R.add(S, f"RETURNED raw · {rel(p, root)}: line {', '.join(lines)}  (follow the callers to where the value is saved)")
+
+    # A60 / precedent C16, added 2026-12-26: front-end JS that trusts data-* attributes. A user can type the block's
+    # markup in a Custom HTML block (core kses keeps class, id and data-*), so render.php and its checks never run.
+    S = "[A60 · C16] Front-end JS trusts data-* attributes (typed markup skips render.php: follow each value to HTML, CSS, URLs)"
+    attr = r"(?:\.dataset\b(?:\??\.\w+|\[[^\]]{1,40}\])|\.(?:getAttribute|attr)\(\s*['\"]data-[\w-]+['\"]\s*\))"
+    parsed = re.compile(r"JSON\.parse\(\s*(?:\w+\()?[^;{}]{0,80}?" + attr)
+    kept = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*[^;{}]{0,80}?" + attr)
+    spread = re.compile(r"\{\s*([\w$:,\s]{1,200}?)\}\s*=\s*[\w$.]+\.dataset\b")
+    to_html = r"(?:\.(?:innerHTML|outerHTML|cssText)\s*\+?=(?!=)|\.(?:insertAdjacentHTML|insertRule|html|append)\()[^;]{0,200}?"
+    to_url = r"(?:\.(?:href|location)\s*=(?!=)|(?<![\w$.])fetch\(|\bwindow\.open\()[^;]{0,120}?"
+    jq_data = r"|\.data\(\s*['\"][\w-]+['\"]\s*\)"
+    direct = (("written as HTML/CSS", re.compile(to_html + "(?:" + attr + jq_data + ")")), ("used as a URL", re.compile(to_url + "(?:" + attr + jq_data + ")")))
+    sinks = (("HTML", r"dangerouslySetInnerHTML|\.(?:inner|outer)HTML\s*\+?=(?!=)|insertAdjacentHTML|RichText\.Content|\.html\("),
+             ("CSS", r"<style\b|\(\s*['\"]style['\"]\s*,|\.cssText\s*=|insertRule\(|createElement\(\s*['\"]style"),
+             ("URL", r"\b(?:href|src)\s*[:=](?!=)|\bfetch\("))
+    admin_js = []
+    # own_js leaves out *.min.js. Read those here when the package has no readable copy next to them.
+    minified = {p: t for p, t in own.items() if p.endswith(".min.js") and p not in own_js and p[:-7] + ".js" not in own}
+    for p, t in list(own_js.items()) + list(minified.items()):
+        found = [("JSON", m.start()) for m in parsed.finditer(t)] + [(kind, m.start()) for kind, rx in direct for m in rx.finditer(t)]
+        for m in kept.finditer(t):  # const raw = el.dataset.attributes; ... JSON.parse( raw )
+            use = re.search(r"JSON\.parse\(\s*" + re.escape(m.group(1)) + r"\s*[,)|?]", t[m.end():m.end() + 1000])
+            if use:
+                found.append(("JSON", m.start()))
+                continue
+            if re.search(r"\b(?:parseInt|parseFloat|Number)\(", m.group(0)):  # a number cannot carry markup
+                continue
+            if "function" in t[m.end():m.end() + 300]:  # only straight-line code: minified names are reused in the next function
+                near = t[m.end():m.end() + 300].split("function", 1)[0]
+            else:
+                near = t[m.end():m.end() + 300]
+            name = r"(?<![\w$.])" + re.escape(m.group(1)) + r"(?![\w$])"
+            for kind, sink in (("written as HTML/CSS", to_html), ("used as a URL", to_url)):
+                if re.search(sink + name, near):
+                    found.append((kind, m.start()))
+        for m in spread.finditer(t):  # const { attributes } = el.dataset
+            for part in m.group(1).split(","):
+                v = part.split(":")[-1].strip()
+                if v and re.search(r"JSON\.parse\(\s*" + re.escape(v) + r"\s*[,)|?]", t[m.end():m.end() + 1000]):
+                    found.append(("JSON", m.start()))
+        found = sorted({(pos, kind) for kind, pos in found if not is_comment(t, pos)})
+        if not found:
+            continue
+        if re.search(r"(?:^|[/_-])(?:admin|dashboard|insights)(?:[/._-]|$)", rel(p, root), re.I) and not re.search(
+                r"(?:view|front-?end|public|script)s?(?:\.min)?\.js$", p, re.I):  # a block may be named "admin-…"; its view.js is still public
+            admin_js.append(rel(p, root))
+            continue
+        near = [name for name, rx in sinks if re.search(rx, t)]
+        pos, kind = found[0][0], " + ".join(dict.fromkeys(k for _, k in found))
+        w, c = loc(t, pos, p, root)
+        more = f" (+{len(found) - 1} more in this file)" if len(found) > 1 else ""
+        R.add(S, f"{kind} · {w}: {c}{more}  [file also writes: {', '.join(near) or 'none seen'}]"
+                 + ("  (minified: may be a bundled library)" if p in minified else ""))
+    if admin_js:
+        R.add(S, "admin scripts with the same pattern (post content cannot reach them if they run only on the plugin's own "
+                 f"admin pages): {', '.join(admin_js)}")
 
     # A60 (security): hardcoded secrets / API keys in shipped files.
     for p, t in texts.items():

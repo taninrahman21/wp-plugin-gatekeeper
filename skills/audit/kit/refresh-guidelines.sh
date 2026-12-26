@@ -4,15 +4,6 @@
 set -e
 K="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"
-for i in $(seq -w 1 18); do
-  curl -sfL -o "$T/g$i.md" "https://raw.githubusercontent.com/WordPress/wporg-plugin-guidelines/trunk/guideline-$i.md"
-done
-{
-  echo "# WordPress.org Detailed Plugin Guidelines (official text)"; echo
-  echo "Source: https://github.com/WordPress/wporg-plugin-guidelines (raw guideline-NN.md files). Fetched $(date +%F). Refresh monthly: \`bash kit/refresh-guidelines.sh\`."
-  echo "Live page: https://developer.wordpress.org/plugins/wordpress-org/detailed-plugin-guidelines/"; echo
-  for f in "$T"/g*.md; do cat "$f"; echo; echo; done
-} > "$K/guidelines.md"
 # Common issues page (HTML -> plain text, kept in common-issues.md)
 curl -sfL -A "Mozilla/5.0" -o "$T/ci.html" "https://developer.wordpress.org/plugins/wordpress-org/common-issues/"
 python3 -I - "$T/ci.html" "$K/common-issues.md" <<'PY'
@@ -33,6 +24,6 @@ head = ("# Common issues (official Plugin Review Team page)\n\n"
 open(sys.argv[2], "w").write(head + s)
 PY
 rm -r "$T"
-echo "Updated $K/guidelines.md and $K/common-issues.md"
-# Added 2026-12-12: reviewer handbook, team posts and Plugin Check codes (review-handbook.md, team-posts.md, plugin-check-codes.md)
-python3 -I "$K/fetch-sources.py" && echo "Updated $K/review-handbook.md, team-posts.md, plugin-check-codes.md"
+echo "Updated $K/common-issues.md"
+# Guidelines (since 2026-12-26 from the live page, not the GitHub copy, which still has the old 12-tag limit), reviewer handbook, team posts and Plugin Check codes (guidelines.md, review-handbook.md, team-posts.md, plugin-check-codes.md)
+python3 -I "$K/fetch-sources.py" && echo "Updated $K/guidelines.md, review-handbook.md, team-posts.md, plugin-check-codes.md"
