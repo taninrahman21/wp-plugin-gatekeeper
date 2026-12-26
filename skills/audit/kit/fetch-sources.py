@@ -3,6 +3,7 @@
 Fetch the review team's own pages into the audit kit as plain text (run by refresh-guidelines.sh).
 
 Writes, next to this file:
+  guidelines.md       the 18 Detailed Plugin Guidelines, from the live developer.wordpress.org page.
   review-handbook.md  Plugins Team handbook (Review Checklist, Review Walkthrough, Security and Guideline
                       Violation Reports) + developer.wordpress.org policy pages (Automated Security Review,
                       Plugin Developer FAQ, Block Directory).
@@ -11,7 +12,7 @@ Writes, next to this file:
   plugin-check-codes.md  every Plugin Check error/warning code with its severity, from the latest
                       Plugin Check source on GitHub (needs git).
 
-Usage: python3 -I audit-kit/fetch-sources.py
+Usage: python3 -I audit-kit/fetch-sources.py [guidelines] [handbook] [posts] [plugin_check_codes]   (no name = all)
 Uses the public WordPress REST APIs of those sites. Sends nothing but GET requests.
 """
 import datetime
@@ -116,6 +117,27 @@ def get(url):
         return json.load(r)
 
 
+GUIDELINES = "https://developer.wordpress.org/wp-json/wp/v2/plugin-handbook?slug=detailed-plugin-guidelines"
+
+
+def guidelines():
+    """The live page, not github.com/WordPress/wporg-plugin-guidelines. That repository's guideline 12 was last
+    changed in 2017 and still says "over 12 tags"; the live page says "over 5 tags" (found 2026-12-26)."""
+    d = get(GUIDELINES + "&_fields=link,modified,content")
+    if not d:
+        raise RuntimeError("guidelines page not found")
+    p = d[0]
+    body = to_text(p["content"]["rendered"])
+    found = [int(n) for n in re.findall(r"^#+ (\d+)\. ", body, re.M)]
+    if found != list(range(1, 19)):  # page layout changed: keep the old file instead of saving a partial one
+        raise RuntimeError(f"expected guidelines 1-18, found {found}; guidelines.md not changed")
+    head = ["# WordPress.org Detailed Plugin Guidelines (official text)", "",
+            f"Source: {p['link']} (page modified {p['modified'][:10]}). Fetched {TODAY} by `fetch-sources.py`. Refresh monthly: `bash kit/refresh-guidelines.sh`.",
+            "The live page is the source. The GitHub copy (WordPress/wporg-plugin-guidelines) is behind it: its guideline 12 still says 12 tags.", ""]
+    with open(os.path.join(KIT, "guidelines.md"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(head) + "\n" + body + "\n")
+
+
 def handbook():
     parts = ["# Plugins Team reviewer handbook and policy pages (official text)", "",
              f"Fetched {TODAY} by `fetch-sources.py` (run from `refresh-guidelines.sh`). These are the pages the review team works from.",
@@ -192,9 +214,14 @@ def plugin_check_codes():
 
 
 if __name__ == "__main__":
-    for fn in (handbook, posts, plugin_check_codes):
+    failed = False
+    for fn in (guidelines, handbook, posts, plugin_check_codes):
+        if sys.argv[1:] and fn.__name__ not in sys.argv[1:]:
+            continue
         try:
             fn()
             print("ok", fn.__name__)
         except Exception as e:
+            failed = True
             print("FAILED", fn.__name__, e, file=sys.stderr)
+    sys.exit(1 if failed else 0)

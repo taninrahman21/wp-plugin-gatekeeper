@@ -172,3 +172,13 @@ Add an entry every time the team settles a disputed item: date, plugin, the deci
 - **Severity:** Must fix.
 - **Test:** scan.py `[A60 · C15]`. STORED lines are direct hits. RETURNED lines leave the function raw: follow the callers, because the scanner does not. Plugin Check and PHPCS do not report this.
 - **Fix:** sanitize each value you keep, by type, before it is saved: `sanitize_text_field()`, `sanitize_textarea_field()`, `esc_url_raw()`, `absint()`, `(float)`.
+
+### C16. Block settings cleaned only in render.php, while view.js reads them from a data attribute
+- **Confirmed:** 2026-12-26, one of the vendor's block plugins, in a test sandbox (no WordPress.org email yet). The scanner had no check for it; it was found by reading the code.
+- **Pattern:** `render.php` prints the block's settings in `data-attributes`, and `view.js` does `JSON.parse( el.dataset.attributes )` and writes the values into a `<style>` element, HTML or a URL.
+- **Why cleaning in PHP is not enough:** a Contributor can type `<div class="wp-block-…" data-attributes="…">` in a Custom HTML block. Core kses keeps `class`, `id` and `data-*`, `render.php` never runs for it, and the script mounts it like a real block.
+- **Rule:** A60 · Common issues: "All data should be validated, no matter what."
+- **Severity:** Critical when a script runs or a request is sent, Must fix when only CSS can be changed.
+- **Test:** scan.py `[A60 · C16]`, then follow each value. To prove it, save the typed markup as a Contributor (kses on) and open the published page in a browser. The page also needs one real block, so that view.js is loaded, and the typed JSON needs the block's full default settings, or it fails to mount and looks safe.
+- **Not an issue:** every value is validated in the script before use, or the data only reaches React text, which is escaped. A script that runs only on the plugin's own admin page, on markup the plugin prints there, is not reachable this way.
+- **Fix:** validate in **both** places. In PHP, and again in the script just before a value becomes CSS, HTML or a URL: an allow-list for colours, sizes and units, a protocol check for URLs, and a pattern for the element's id when it is used in a selector. Do not rewrite saved content.

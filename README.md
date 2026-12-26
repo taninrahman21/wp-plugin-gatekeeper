@@ -8,10 +8,10 @@ It reports **only the issues WordPress.org would reject or close a plugin for**.
 
 | Tool | What it does |
 |---|---|
-| `scan.py` | Pattern scanner for known rejection reasons: trialware, tracking, remote code, remote loads that start before the user opens a feature (idle, hover, image preload), prefixes, enqueueing, packaging, readme, and more |
+| `scan.py` | Pattern scanner for known rejection reasons: trialware, tracking, remote code, remote loads that start before the user opens a feature (idle, hover, image preload), front-end scripts that trust `data-*` attributes, prefixes, enqueueing, packaging, readme, and more |
 | `pcp-run.sh` | Runs the official **Plugin Check** (what WordPress.org runs on every submission and update), a strict PHPCS pass that ignores `phpcs:ignore` comments, the same strict pass on bundled `vendor/` and framework code (which other passes skip, but reviewers read), and a runtime test that opens every admin page with `WP_DEBUG` on and logs every server-side remote request. It runs on a copy of your plugin in a local WordPress + SQLite sandbox. |
 | `url-check.py` | Opens the Plugin URI, Author URI, Donate link and every readme terms/privacy link, as a browser and as curl. A REST endpoint that only accepts POST is checked against its namespace index instead of failing as a 404 |
-| Rulebook | `blocking-rules.md` maps every enforced rule (A1–A99) to its official source. The full text of the guidelines, the Common issues page, the reviewer handbook and the Plugins Team posts is bundled, so audits don't need to fetch them. |
+| Rulebook | `blocking-rules.md` maps every enforced rule (A1–A100) to its official source. The full text of the guidelines, the Common issues page, the reviewer handbook and the Plugins Team posts is bundled, so audits don't need to fetch them. |
 
 The audit is read-only: it never changes your plugin's files.
 

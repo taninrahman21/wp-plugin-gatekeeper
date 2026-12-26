@@ -58,6 +58,18 @@ Verified 2026-12-21 in plugin-g 1.2.0. A later revision of the vendor's build th
 | CSF-11 | Raw `$_POST` read under phpcs:ignore, sanitized per field later | classes/admin-options.class.php:221 (AJAX save), :227 (save); classes/metabox-options.class.php:322; functions/actions.php:160 (`csf-import`), :231 (`csf-chosen`) | A60 · A71, Must fix (precedent C10). Every path checks a capability first (admin-options :209, metabox :317, actions :37, :236), so not Critical. Fix: `map_deep( wp_unslash( … ), 'sanitize_text_field' )` / `json_decode( sanitize_text_field( wp_unslash( … ) ), true )` for plain-value fields |
 
 CSF-10 and CSF-11 are in the vendor's shared build, so expect them in every plugin that bundles it (plugin-a, plugin-d and plugin-e copies were not re-checked for them). Fix the shared build once.
+
+### Codestar 2.3.1, vendor revision 3 (plugin-d 2.11.2, plugin-l 2.1.10, plugin-m 1.9.3)
+
+Verified 2026-12-26 in all three. **This is the fix to recommend for CSF-8, CSF-10 and CSF-11:** a plugin of the same vendor that still ships an older copy should take this build instead of patching its own.
+
+| # | Verdict |
+|---|---|
+| CSF-8 | GPLv2 `LICENSE.txt` ships. Keep the readme line naming the Premium edition (A1 Confirm if it is missing) |
+| CSF-10 | Closed: Chosen, Chosen Order and ajax-chosen are removed |
+| CSF-11 | Closed: every request value is sanitized in the statement that reads it (classes/admin-options.class.php, classes/metabox-options.class.php) |
+
+The version number is still 2.3.1, so do not judge by it: check that `assets/js/plugins.js` has no Chosen code and that `admin-options.class.php` reads `$_POST` through a sanitizer.
 These lines were found only after running strict PHPCS on the vendor folder: pcp-run.sh now does that in step 2b (`phpcs-vendor.txt`).
 
 ## Freemius WordPress SDK 2.13.5
@@ -69,6 +81,7 @@ Verified 2026-12-09 in plugin-a. Current release as of 2026-10-22 (github.com/Fr
 | FS-1 | Pricing page loads Google Analytics (unless sandbox) and checkout.freemius.com/checkout.js | assets/js/pricing/freemius-pricing.js:2 (`appendScripts()`) | the plugin's `fs_dynamic_init` `menu` has no `'pricing' => false` and the product has paid plans | A20 · G6/G7, Must fix | `'pricing' => false`, or document GA in External services |
 | FS-2 | Deactivation feedback sends reason + anonymous ID even without opt-in | includes/class-freemius.php:9748-9755 | always | A20, Must fix only if the readme does not name Freemius as a service (the user submits the form, so it is not A21) | mention in readme External services |
 | FS-3 | `sslverify => false` in clone manager | includes/managers/class-fs-clone-manager.php:282 | always | Not reported: vendor SDK code, not the plugin's own | note only; do not ask the plugin author to patch the SDK |
+| FS-5 | `get_local_icon_url()` copies the default icon to `assets/img/<slug>.png`, inside the plugin folder, when the opt-in screen opens (on localhost it first tries to download one). Added 2026-12-26 | includes/class-freemius.php, `get_local_icon_url()`; called by templates/connect.php | the package has no `assets/img/<slug>.*` **and** the plugin sets no `plugin_icon` filter (scan.py `[A81]` checks both) | A81, Must fix | `my_fs()->add_filter( 'plugin_icon', … )` returning the path of the plugin's own icon, or ship the icon as `<slug>.png` in that folder |
 
 Passed (no need to re-check for this version):
 - Opt-in is not pre-selected; anonymous mode is not forced; `is_org_compliant` defaults true.

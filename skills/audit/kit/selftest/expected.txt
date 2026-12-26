@@ -53,3 +53,16 @@ RETURNED raw · woocommerce-bad-fixture.php: line 44
 set_transient( 'bad_fixture_raw_reviews'
 !set_transient( 'bad_fixture_clean_name'
 !update_post_meta( $post_id, '_bad_fixture_image_hash'
+# Added 2026-12-26: tag limit 5, Freemius icon (FS-5), function_exists wrappers, data-* attributes (precedent C16)
+Tags (6): a, b, c, d, e, f  <- OVER 5
+Freemius icon · vendor/freemius/includes/class-freemius.php: no vendor/freemius/assets/img/bad-fixture-slug.*
+[A66] Own function wrapped in function_exists
+bad_fixture_wrapped()
+!: str_contains()
+!: bad_fixture_fs()
+[A60 · C16] Front-end JS trusts data-* attributes
+JSON · build/front.js
+admin pages): build/admin.js
+!JSON · build/admin.js
+[file also writes: HTML, CSS]
+!JSON · build/view.js
