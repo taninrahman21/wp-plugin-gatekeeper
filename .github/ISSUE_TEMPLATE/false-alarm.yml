@@ -1,0 +1,22 @@
+name: False alarm
+description: Gatekeeper reported something that is not a problem
+title: "False alarm: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did Gatekeeper report, and why is it fine?
+      description: Remove names, email addresses, licence keys and private code.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest code or readme text that shows it
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Gatekeeper version
+      placeholder: "1.6.0"

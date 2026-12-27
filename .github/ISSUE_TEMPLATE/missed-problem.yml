@@ -1,0 +1,22 @@
+name: Missed problem
+description: WordPress.org flagged something Gatekeeper did not report
+title: "Missed: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did the WordPress.org review say?
+      description: Remove names, email addresses, licence keys and private code.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest code or readme text that shows it
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Gatekeeper version
+      placeholder: "1.6.0"
